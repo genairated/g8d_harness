@@ -16,6 +16,8 @@ const NAV_ITEMS = [
   { key: 'documents', label: '文件管理' },
   { key: 'meeting', label: 'AI 會議' },
   { key: 'notes', label: '便條貼' },
+  { key: 'barcodes', label: '條碼產生器' },
+  { key: 'teleprompter', label: '提詞器' },
   { key: 'audioTopics', label: '音訊主題' },
   { key: 'pm', label: '專案管理' },
   { key: 'whiteboard', label: '白板' },

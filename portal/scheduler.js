@@ -478,6 +478,7 @@ class SchedulerManager {
       id: run.id, scheduleId: run.scheduleId, status: run.status,
       startedAt: run.startedAt || null, finishedAt: run.finishedAt || null,
       trigger: run.trigger || 'auto', model: run.model || '', resumeCount: run.resumeCount || 0,
+      jobId: run.jobId || null,   // SCH-STOP：停止鍵靠它找程序；舊目錄檔沒有此欄位時為 null（讀取端須容忍）
       origin, fromChat,
       hasCandidate: !!run.hasCandidate, candidateReviewed: false, candidateNoteworthy: false,
       usage: { calls: (run.usage && run.usage.calls) || 0, runtimeMs: (run.usage && run.usage.runtimeMs) || 0 },

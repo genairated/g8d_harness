@@ -780,6 +780,19 @@ export function mount(root, ctx) {
 // boardId（識別，文字脈絡由後端 provider 現讀 board.json 產生，避免注入過期的前端場景）＋
 // §8.3.1 (WB5/WB-20)：thumbnail（畫布縮圖快取，getChatContext() 是同步函式、只能回傳「已備妥」
 // 的快取，缺快取就不給這個欄位——index.html 送出訊息時會據此決定要不要自動附圖，降級不卡住）。
+// CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——直接打開某一張白板。
+// 白板引擎是非同步載入的，最多等 10 秒；等不到就丟錯，由呼叫端誠實告知。
+export async function openItem(key) {
+  const id = String(key || '').replace(/^whiteboard:/, '');
+  if (!id || id === 'none') return false;
+  for (let i = 0; i < 100 && !excalidrawAPI && !destroyed; i++) await new Promise(r => setTimeout(r, 100));
+  if (destroyed || !excalidrawAPI) throw new Error('白板尚未載入完成');
+  const board = await apiGet(id);
+  if (!board) throw new Error('找不到這張白板');
+  await loadBoard(id);
+  return true;
+}
+
 export function getChatContext() {
   if (!container) return null;
   if (!currentBoard) return { kind: 'whiteboard', key: 'whiteboard:none', label: '白板（尚未載入）', payload: {} };

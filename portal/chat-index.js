@@ -156,6 +156,39 @@ function toHistoryList(items) {
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
 
+// GET /api/chat/history?scope=topic（SPEC-chat-topic-index.md §3.2）：本工作區所有「主題對話」（不含排程產生的）。
+// 舊式 filePath／meetingId／pmProjectIds 歸成 file／meeting／pm；有 contextKind 者以它為準。
+// level：沒有具體 id 的清單層級對話＝'list'，單筆＝'item'（D5）。existsFn(topic, entry) 回 true|false|null（null＝判斷不了）。
+const LIST_LEVEL_KINDS = new Set(['notes', 'usage']);
+function topicOf(e) {
+  let kind, key, label;
+  if (e.contextKind) { kind = e.contextKind; key = e.contextKey || (kind + ':list'); label = e.contextLabel || kind; }
+  else if (e.filePath) { kind = 'file'; key = 'file:' + e.filePath; label = e.filePath; }
+  else if (e.meetingId) { kind = 'meeting'; key = 'meeting:' + e.meetingId; label = e.meetingId; }
+  else if (e.pmProjectIds) { kind = 'pm'; key = 'pm:' + e.pmProjectIds.join(','); label = '專案管理'; }
+  else return null;
+  const tail = String(key).slice(kind.length + 1);
+  const isList = LIST_LEVEL_KINDS.has(kind) || tail === 'list' || tail === 'none' || tail === 'explorer'
+    || tail.endsWith(':list') || (kind === 'pm' && e.pmProjectIds && e.pmProjectIds.length !== 1 && !e.contextKind);
+  return { kind, key, label, level: isList ? 'list' : 'item' };
+}
+function toTopicList(items, existsFn) {
+  return items
+    .filter(e => e.origin !== 'schedule' && hasScope(e))
+    .map(e => {
+      const t = topicOf(e);
+      let exists = null;
+      try { const r = existsFn ? existsFn(t, e) : null; exists = (r === true || r === false) ? r : null; } catch (_) { exists = null; }
+      return {
+        sessionId: e.sessionId, title: derivedTitle(e, '無主題對話', true), updatedAt: e.updatedAt, msgCount: e.msgCount || 0,
+        kind: t.kind, key: t.key, label: t.label, level: t.level, exists,
+        contextKind: e.contextKind || null, contextKey: e.contextKey || null, contextLabel: e.contextLabel || null,
+        filePath: e.filePath || null, meetingId: e.meetingId || null, pmProjectIds: e.pmProjectIds || null,
+      };
+    })
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+}
+
 // GET /api/chat-sessions?filePath= / ?ctxKey=
 function toSessionsByFile(items, filePath) {
   return items.filter(e => e.filePath && e.filePath === filePath)
@@ -212,6 +245,6 @@ function writeFileAtomicSync(file, text) {
 module.exports = {
   register, entryFromData, scanDir, fingerprintDir, wsRootOfDir, chatDirOf,
   listAll, handleFor, skippedFor, syncUpsert, syncRemove,
-  toHistoryList, toSessionsByFile, toSessionsByCtx, sortSessions, toTelegramList,
+  toHistoryList, toTopicList, toSessionsByFile, toSessionsByCtx, sortSessions, toTelegramList,
   writeFileAtomicSync,
 };

@@ -167,6 +167,8 @@ async function loadAll() {
   // D29：週限額要用官方「7 天窗口使用率」當校準基準。走既有 /api/model-quota（讀 metadata 端點、
   // 不經過模型、不花額度），並刻意帶 maxAgeSec 吃 server 端既有快取，不為了畫圖多打一次上游。
   const quota = await fetchJson('/api/model-quota?maxAgeSec=300');
+  // 請求期間使用者可能已切到別頁（unmount 會把 container 設 null）：畫面不在就不更新，安靜返回。
+  if (!container || !container.isConnected) return;
   usageData = { summarySkill, summarySchedule, summarySession, summaryTrigger, summaryAll, events, xbarR, quota };
   // UASZ-5：scope='all' 時才會有 project 欄位，收斂一份固定排序的專案清單供 G1/G2/G4/G5 上色一致。
   usageState._projectNames = usageState.scope === 'all' ? collectProjectNames(events && events.events) : [];
@@ -381,6 +383,7 @@ function syncRangeInputs() {
   const t = container.querySelector('#usage-to'); if (t) t.value = usageState.toDate;
 }
 function renderRangeHint() {
+  if (!container) return;
   const el = container.querySelector('#usage-range-hint');
   if (!el) return;
   const n = rangeDayList().length;
@@ -411,6 +414,7 @@ function updateParetoButtons() {
 }
 
 function renderAll() {
+  if (!container) return;   // 已卸載（切頁後才回來的資料）
   renderRangeHint();
   renderTruncatedNotice();
   renderCards();

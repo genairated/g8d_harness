@@ -201,6 +201,8 @@
     #sidebar.sidebar-collapsed nav a { justify-content: center !important; padding-left: 0.5rem; padding-right: 0.5rem; }
     #sidebar.sidebar-collapsed .p-6 { padding: 1rem 0.5rem; }
     #sidebar.sidebar-collapsed .p-6 > .flex { justify-content: center; }
+    /* Collapsed width can't fit the footer buttons side by side. Stack them. */
+    #sidebar.sidebar-collapsed .sb-footer-actions { flex-direction: column; margin: 0 auto; }
 
     /* ── Layout safety-net ───────────────────────────────────────────────────────────────
        This portal styles the main/chat area with Tailwind UTILITY classes, several of which
@@ -673,6 +675,65 @@
       display: inline-block; width: 7px; height: 7px; border-radius: 50%;
       background: #f59e0b; flex-shrink: 0; cursor: default;
     }
+    /* DOCSORT：排序 popover（樣式比照篩選）／卡片最後修改時間（container query）／ⓘ 詳細資訊視窗 */
+    #doc-sort-btn {
+      flex-shrink: 0; padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 600;
+      cursor: pointer; border: 1px solid rgba(148,163,184,0.3); background: transparent; color: #64748b;
+      white-space: nowrap; transition: all 0.15s; line-height: 1.4;
+    }
+    .dark #doc-sort-btn { color: #94a3b8; border-color: rgba(148,163,184,0.2); }
+    #doc-sort-btn.is-custom { border-color: #06b6d4; color: #0891b2; background: rgba(6,182,212,0.12); }
+    .dark #doc-sort-btn.is-custom { color: #67e8f9; border-color: #22d3ee; background: rgba(6,182,212,0.18); }
+    #doc-sort-popover {
+      position: absolute; top: calc(100% + 4px); right: 0; z-index: 300;
+      width: 200px; background: #fff; border: 1px solid rgba(148,163,184,0.25);
+      border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+      padding: 12px; display: none;
+    }
+    .dark #doc-sort-popover { background: #0f172a; border-color: rgba(148,163,184,0.15); }
+    #doc-sort-popover.open { display: block; }
+    .doc-sort-chip {
+      padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; cursor: pointer;
+      border: 1px solid rgba(148,163,184,0.3); background: transparent; color: #64748b; transition: all 0.15s;
+    }
+    .dark .doc-sort-chip { color: #94a3b8; border-color: rgba(148,163,184,0.2); }
+    .doc-sort-chip.active { background: rgba(6,182,212,0.15); border-color: #06b6d4; color: #0891b2; }
+    .dark .doc-sort-chip.active { color: #67e8f9; background: rgba(6,182,212,0.2); border-color: #22d3ee; }
+    #doc-list { container-type: inline-size; }
+    .doc-mod-time { margin-left: auto; font-size: 10px; color: #94a3b8; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .dark .doc-mod-time { color: #64748b; }
+    .doc-mod-time .doc-mod-full { display: none; }
+    @container (min-width: 300px) {
+      .doc-mod-time .doc-mod-full { display: inline; }
+      .doc-mod-time .doc-mod-short { display: none; }
+    }
+    .doc-list-row { position: relative; }
+    .doc-info-btn {
+      position: absolute; top: 9px; right: 8px; padding: 2px; border-radius: 6px; line-height: 0;
+      color: #94a3b8; background: transparent; border: none; cursor: pointer; transition: all 0.12s;
+    }
+    .doc-info-btn:hover, .doc-info-btn:focus-visible { color: #0891b2; background: rgba(6,182,212,0.14); }
+    .dark .doc-info-btn:hover, .dark .doc-info-btn:focus-visible { color: #67e8f9; background: rgba(6,182,212,0.2); }
+    #doc-info-overlay {
+      position: fixed; inset: 0; z-index: 900; display: none; align-items: center; justify-content: center;
+      background: rgba(15,23,42,0.45);
+    }
+    #doc-info-overlay.open { display: flex; }
+    #doc-info-modal {
+      width: min(560px, 94vw); max-height: 86vh; overflow-y: auto; background: #fff; color: #0f172a;
+      border-radius: 12px; border: 1px solid rgba(148,163,184,0.25); box-shadow: 0 16px 48px rgba(0,0,0,0.3);
+    }
+    .dark #doc-info-modal { background: #0f172a; color: #e2e8f0; border-color: rgba(148,163,184,0.2); }
+    .doc-info-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 16px; border-top: 1px solid rgba(148,163,184,0.15); }
+    .doc-info-label { flex: 0 0 92px; font-size: 11px; font-weight: 700; color: #94a3b8; padding-top: 2px; }
+    .doc-info-val { flex: 1; min-width: 0; font-size: 12px; word-break: break-all; user-select: text; font-family: ui-monospace, Consolas, monospace; }
+    .doc-info-val small { display: block; color: #94a3b8; font-family: inherit; }
+    .doc-info-copy {
+      flex-shrink: 0; font-size: 10px; padding: 1px 7px; border-radius: 6px; cursor: pointer;
+      border: 1px solid rgba(148,163,184,0.3); background: transparent; color: #64748b;
+    }
+    .doc-info-copy:hover { border-color: #06b6d4; color: #0891b2; }
+    .dark .doc-info-copy { color: #94a3b8; }
     /* DOC-J7: version-history diff rows */
     .doc-diff-add { background: rgba(16,185,129,0.12); color: #047857; }
     .dark .doc-diff-add { background: rgba(16,185,129,0.18); color: #6ee7b7; }
@@ -1298,6 +1359,24 @@
           <i data-lucide="chevron-right" class="h-4 w-4 text-slate-400 dark:text-slate-500 group-hover:translate-x-0.5 transition-transform sb-collapse-hide"></i>
         </button>
       </div>
+      <div class="px-1" data-nav="barcodes">
+        <button onclick="router.navigate('/app/barcodes')" id="menu-barcodes" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-slate-800/50 hover:text-slate-950 dark:hover:text-white transition-all group">
+          <div class="flex items-center space-x-2.5">
+            <i data-lucide="barcode" class="h-4.5 w-4.5 text-cyan-600 dark:text-cyan-400 group-hover:scale-105 transition-transform"></i>
+            <span class="sb-collapse-hide">條碼產生器</span>
+          </div>
+          <i data-lucide="chevron-right" class="h-4 w-4 text-slate-400 dark:text-slate-500 group-hover:translate-x-0.5 transition-transform sb-collapse-hide"></i>
+        </button>
+      </div>
+      <div class="px-1" data-nav="teleprompter">
+        <button onclick="router.navigate('/app/teleprompter')" id="menu-teleprompter" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-slate-800/50 hover:text-slate-950 dark:hover:text-white transition-all group">
+          <div class="flex items-center space-x-2.5">
+            <i data-lucide="scroll-text" class="h-4.5 w-4.5 text-cyan-600 dark:text-cyan-400 group-hover:scale-105 transition-transform"></i>
+            <span class="sb-collapse-hide">提詞器</span>
+          </div>
+          <i data-lucide="chevron-right" class="h-4 w-4 text-slate-400 dark:text-slate-500 group-hover:translate-x-0.5 transition-transform sb-collapse-hide"></i>
+        </button>
+      </div>
       <div class="px-1" data-nav="audioTopics">
         <button onclick="router.navigate('/app/audio-topics')" id="menu-audio-topics" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-slate-800/50 hover:text-slate-950 dark:hover:text-white transition-all group">
           <div class="flex items-center space-x-2.5">
@@ -1358,13 +1437,13 @@
 
     </nav>
 
-    <!-- Bottom Footer Status + Collapse Toggle -->
+    <!-- Bottom Footer Status -->
     <div class="p-3 border-t border-slate-200 dark:border-slate-800/80 bg-slate-100/50 dark:bg-slate-950/40 flex items-center justify-between flex-shrink-0">
       <div class="flex items-center space-x-2 text-xs text-slate-400 dark:text-slate-500 sb-collapse-hide">
         <span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_6px_#10b981]"></span>
         <span>Portal Online<span id="sidebar-version-tag"></span></span>
       </div>
-      <div class="flex items-center gap-1">
+      <div class="sb-footer-actions flex items-center gap-1">
         <!-- WSX1 (SPEC-workspace-settings.md §9): rebuild the sidebar shell without a full browser
              reload — see window.reloadShell() below. Icon spins + button disables while in flight. -->
         <button onclick="window.reloadShell().catch(() => {})" id="menu-refresh-shell" title="刷新選單" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-all">
@@ -1374,9 +1453,6 @@
              it must never disappear or it would lock a workspace out of its own settings page. -->
         <button onclick="router.navigate('/app/settings')" id="menu-settings" title="工作區設定" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-all">
           <i data-lucide="settings" class="h-4 w-4"></i>
-        </button>
-        <button onclick="toggleSidebarCollapse()" id="sidebar-collapse-btn" title="收合側邊欄" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-all">
-          <i id="sidebar-collapse-icon" data-lucide="panel-left-close" class="h-4 w-4"></i>
         </button>
       </div>
     </div>
@@ -1388,6 +1464,11 @@
     <!-- Top Floating Header -->
     <header class="h-16 flex-shrink-0 glass-panel border-b border-slate-200 dark:border-slate-800/60 flex items-center justify-between px-8 z-10">
       <div class="flex items-center space-x-4">
+        <!-- Sidebar collapse toggle: lives in the shared top header (fixed position, every view) so it
+             can never be squeezed out of the collapsed icon rail. Icon/title swapped by applySidebarCollapse(). -->
+        <button onclick="toggleSidebarCollapse()" id="sidebar-collapse-btn" title="收合側邊欄" class="-ml-4 p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-all">
+          <i id="sidebar-collapse-icon" data-lucide="panel-left-close" class="h-5 w-5"></i>
+        </button>
         <!-- Back Button (only shown when browsing wiki/history) -->
         <button id="btn-back" onclick="navigateBack()" class="hidden flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all border border-slate-300/60 dark:border-slate-700/60 shadow-sm">
           <i data-lucide="arrow-left" class="h-3.5 w-3.5"></i>
@@ -2694,6 +2775,19 @@
       return Math.round(mins / 60) + ' 小時前更新';
     }
 
+    // Same wording as the chat header's quota panel (shell/header.js fmtResetLong), shown under each bar.
+    function quotaResetText(iso) {
+      const d = new Date(iso); if (isNaN(d.getTime())) return '';
+      const when = d.toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const diff = d.getTime() - Date.now();
+      if (diff <= 0) return when + ' 已重置';
+      const mins = Math.round(diff / 60000);
+      if (mins < 60) return when + ' 重置（' + mins + ' 分後）';
+      const hrs = Math.round(mins / 60);
+      if (hrs < 48) return when + ' 重置（約 ' + hrs + ' 小時後）';
+      return when + ' 重置（約 ' + Math.round(hrs / 24) + ' 天後）';
+    }
+
     // §6.2 — one quota card per provider: health:'ok' draws a thin bar per window (>=80% amber,
     // >=95% red); any other health shows a plain sentence (grey, or red for 'broken') and NO bar —
     // D9: never fabricate a number for a provider we can't actually read.
@@ -2707,7 +2801,8 @@
         const barColor = ratio >= 0.95 ? 'bg-red-500' : (ratio >= 0.8 ? 'bg-amber-500' : 'bg-cyan-500');
         return '<div class="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">'
           + '<span>' + esc(w.name) + '</span><span>' + Math.round(ratio * 100) + '%</span></div>'
-          + '<div class="h-1 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ' + barColor + '" style="width:' + Math.round(ratio * 100) + '%"></div></div>';
+          + '<div class="h-1 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ' + barColor + '" style="width:' + Math.round(ratio * 100) + '%"></div></div>'
+          + (w.resetAt ? '<div class="text-[10px] text-slate-400 dark:text-slate-500">' + esc(quotaResetText(w.resetAt)) + '</div>' : '');
       }).join('');
       let bodyHtml;
       if ((p.health === 'ok' || p.health === 'stale') && windowsHtml) {
@@ -5548,11 +5643,13 @@
       const container = document.getElementById('toast-container');
       const toast = document.createElement('div');
       
+      // 'warning'＝預期內的使用者提示（如超過上限、尚未存檔）：琥珀色、不進自動回報；'error'＝非預期的操作失敗（紅色、會自動回報）
+      const isWarn = type === 'warning';
       const bg = type === 'success' 
         ? 'bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-cyan-500/30' 
-        : 'bg-red-50/90 dark:bg-red-950/90 border-red-200 dark:border-red-500/30';
-      const text = type === 'success' ? 'text-slate-800 dark:text-slate-200' : 'text-red-900 dark:text-red-250';
-      const iconColor = type === 'success' ? 'text-cyan-600 dark:text-cyan-400' : 'text-red-600 dark:text-red-400';
+        : (isWarn ? 'bg-amber-50/90 dark:bg-amber-950/90 border-amber-200 dark:border-amber-500/30' : 'bg-red-50/90 dark:bg-red-950/90 border-red-200 dark:border-red-500/30');
+      const text = type === 'success' ? 'text-slate-800 dark:text-slate-200' : (isWarn ? 'text-amber-900 dark:text-amber-100' : 'text-red-900 dark:text-red-250');
+      const iconColor = type === 'success' ? 'text-cyan-600 dark:text-cyan-400' : (isWarn ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400');
       const icon = type === 'success' ? 'check-circle' : 'alert-triangle';
       
       toast.className = `flex items-center space-x-3 px-4 py-3 rounded-xl border ${bg} ${text} shadow-xl shadow-slate-200/40 dark:shadow-slate-950/50 backdrop-blur-md pointer-events-auto transform translate-y-4 opacity-0 transition-all duration-300 ease-out`;
@@ -6424,7 +6521,7 @@
         const d = await (await fetch('/api/meetings')).json();
         mtgAllMeetings = d.meetings || [];
         mtgRenderHistory(mtgAllMeetings);
-      } catch (e) { document.getElementById('mtg-history').innerHTML = '<p class="text-rose-500 text-sm">載入失敗</p>'; }
+      } catch (e) { const hb = document.getElementById('mtg-history'); if (hb) hb.innerHTML = '<p class="text-rose-500 text-sm">載入失敗</p>'; }
     }
 
     function mtgFilterHistory() {
@@ -6440,6 +6537,7 @@
 
     function mtgRenderHistory(list) {
       const box = document.getElementById('mtg-history');
+      if (!box) return;   // 會議頁已離開（請求回來時畫面不在）：安靜返回
       if (!list.length) { box.innerHTML = '<p class="text-slate-400 text-sm">尚無會議記錄。</p>'; return; }
       box.innerHTML = list.map(m => {
         const icon = m.status === 'recording' ? '🔴' : (m.status === 'done' ? '✅' : (m.status === 'aborted' ? '⛔' : '•'));
@@ -7134,6 +7232,13 @@
     // SPEC-view-chat-context.md §CTX3: views/pm.js is an ES module — it can't see this classic
     // <script>'s pmMulti/pmState (module scope doesn't cross script-type boundaries) — so expose the
     // currently gantt-checked project id(s) as a window-level getter for its getChatContext() to call.
+    // CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——打開某一場會議（會議清單還在載入就最多等 3 秒）。
+    window.gotoMeetingById = async function (id) {
+      for (let i = 0; i < 30 && !mtgAllMeetings.length; i++) await new Promise(r => setTimeout(r, 100));
+      if (!mtgAllMeetings.some(m => m.meetingId === id)) return false;
+      await mtgViewMeeting(id);
+      return true;
+    };
     window.getActivePmContext = function () {
       const ids = _pmSelectedIds();
       if (!ids.length) return null;
@@ -9224,11 +9329,65 @@
     async function fcResume(sessionId) {
       document.getElementById('float-chat-chooser').classList.add('hidden');
       floatChat.sessionId = sessionId;
+      await fcReloadSession(false);
+      fcWatchSession(sessionId);
+    }
+
+    // CTI-5（SPEC-chat-topic-index.md §3.5）：重讀目前這段對話（沿用 AI 對話頁刷新的做法：直接重讀硬碟上的 session 檔）。
+    // keepOnFail＝讀失敗時保留現有訊息（刷新用）；續接時讀失敗則清空（維持既有行為）。
+    async function fcReloadSession(keepOnFail) {
+      const sid = floatChat.sessionId;
+      if (!sid) return;
       try {
-        const d = await (await fetch('/api/chat/history/' + sessionId)).json();
+        const d = await (await fetch('/api/chat/history/' + encodeURIComponent(sid))).json();
+        if (floatChat.sessionId !== sid) return;
         floatChat.messages = (d.messages || []).filter(m => m.role === 'user' || m.role === 'assistant');
-      } catch (e) { floatChat.messages = []; }
+      } catch (e) { if (!keepOnFail) floatChat.messages = []; }
       renderFloatChat();
+      if (floatChat.watching) fcSetLoading(true);
+    }
+    function fcSetLoading(on) {
+      const old = document.getElementById('fc-loading'); if (old) old.remove();
+      if (!on) return;
+      const box = document.getElementById('float-chat-messages');
+      const load = document.createElement('div'); load.id = 'fc-loading'; load.className = 'flex justify-start';
+      load.innerHTML = '<div class="bg-slate-100 dark:bg-slate-800 rounded-2xl px-3 py-2 text-slate-400 text-xs">思考中…</div>';
+      box.appendChild(load); box.scrollTop = box.scrollHeight;
+    }
+    // 這段對話在別處（AI 對話頁、另一個頁籤、Telegram…）正在回覆嗎？頁籤開著看 inFlight，否則看伺服器的 job 清單（既有 GET /api/jobs）。
+    async function fcSessionRunning(sid) {
+      await fetchChatInflight();
+      return chatInflightIds.has(sid) || chatTabs.some(t => t.sessionId === sid && t.inFlight);
+    }
+    let _fcWatchTimer = null;
+    function fcStopWatch() {
+      if (_fcWatchTimer) { clearTimeout(_fcWatchTimer); _fcWatchTimer = null; }
+      if (floatChat.watching) { floatChat.watching = false; if (!floatChat.inFlight) fcSetLoading(false); }
+    }
+    // 打開／續接某段對話時，若它正在別處回覆中：顯示思考中，回覆結束就自動重讀並顯示新訊息。
+    async function fcWatchSession(sessionId) {
+      fcStopWatch();
+      if (!sessionId || floatChat.inFlight) return;
+      if (!(await fcSessionRunning(sessionId))) return;
+      if (floatChat.sessionId !== sessionId) return;
+      floatChat.watching = true; fcSetLoading(true);
+      const tick = async () => {
+        _fcWatchTimer = null;
+        if (floatChat.sessionId !== sessionId || !floatChat.watching) return;
+        if (await fcSessionRunning(sessionId)) { _fcWatchTimer = setTimeout(tick, 1500); return; }
+        floatChat.watching = false; fcSetLoading(false);
+        await fcReloadSession(true);
+        if (typeof loadChatHistoryList === 'function') loadChatHistoryList();
+      };
+      _fcWatchTimer = setTimeout(tick, 1500);
+    }
+    // 「刷新對話」按鈕：行為同 AI 對話頁的刷新（重讀這個 session），讀完再看一次是不是還在回覆中。
+    async function fcRefresh() {
+      const btn = document.getElementById('float-chat-refresh-btn');
+      if (!floatChat.sessionId) { if (typeof showToast === 'function') showToast('這段對話還沒開始，沒有東西可刷新', 'info'); return; }
+      if (btn) btn.disabled = true;
+      try { fcStopWatch(); await fcReloadSession(true); await fcWatchSession(floatChat.sessionId); }
+      finally { if (btn) btn.disabled = false; }
     }
 
     function fcNewSession() {
@@ -9314,6 +9473,7 @@
       if (mode !== 'meOnly') loopbackClear('float-chat-loopback-input');
       renderFloatChat();
       floatChat.inFlight = true;
+      fcStopWatch();   // CTI-5：自己送出就不再看「別處的回覆」（回來的歷史已含最新）
       document.getElementById('float-chat-messages').classList.add('chat-del-locked');
       const sendBtn = document.getElementById('float-chat-send'); sendBtn.disabled = true;
       const box = document.getElementById('float-chat-messages');
@@ -9337,6 +9497,7 @@
         if (window.hanaTTSMode === 'mic' && d.reply) {
           setTimeout(() => hanaAutoSpeak(d.reply), 600);
         }
+        chatMarkTouchedByFloat(d.sessionId);   // CTI-5 反向：AI 對話頁若開著同一段對話，回去時要重讀
         if (typeof loadChatHistoryList === 'function') loadChatHistoryList();
         // F1: if Hana edited the file we're viewing, reload the viewer.
         if (floatChat.filePath && currentFilePath === floatChat.filePath) {
@@ -9797,6 +9958,42 @@
       if (!sessionId) return 0;
       return chatRunningTasks.filter(r => r.origin.sessionId === sessionId).length;
     }
+    // CTI-1（SPEC-chat-topic-index.md §3.1）：頁籤與對話列表共用同一套「狀態判斷＋徽章」。
+    // 思考中：已開頁籤者看該頁籤的 inFlight；頁籤已關者看伺服器上仍在跑的對話（既有 GET /api/jobs，不另造路由）。
+    let chatInflightIds = new Set();
+    let chatInflightTimer = null;
+    function chatIsThinking(sessionId) {
+      if (!sessionId) return false;
+      const tab = chatTabs.find(t => t.sessionId === sessionId);
+      return tab ? !!tab.inFlight : chatInflightIds.has(sessionId);
+    }
+    function chatThinkingDotHtml(thinking) {
+      return thinking ? '<span data-thinking-dot class="h-1.5 w-1.5 rounded-full bg-cyan-500 animate-pulse flex-shrink-0"></span>' : '';
+    }
+    function chatBgBadgeHtml(sessionId) {
+      const n = chatRunningCountFor(sessionId);
+      return n > 0 ? `<span data-bg-badge title="${n} 筆背景任務執行中" class="px-1 min-w-[1.1rem] text-center rounded-full text-[10px] font-bold bg-cyan-500 text-white flex-shrink-0">${n}</span>` : '';
+    }
+    // 回傳「清單有沒有變」。只留本工作區的 job（比對方式同 reattachRunningJobs）。
+    async function fetchChatInflight() {
+      try {
+        const wsRoot = (statusData && statusData.workspaceRoot ? statusData.workspaceRoot : '').replace(/\\/g, '/').toLowerCase();
+        const data = await (await fetch('/api/jobs')).json();
+        const ids = new Set((data.jobs || []).filter(j => j.sessionId && (j.workspace || '').replace(/\\/g, '/').toLowerCase() === wsRoot).map(j => j.sessionId));
+        const changed = ids.size !== chatInflightIds.size || [...ids].some(x => !chatInflightIds.has(x));
+        chatInflightIds = ids;
+        return changed;
+      } catch (e) { return false; }
+    }
+    // 頁籤已關／別處（頭像對話、Telegram）開始或結束的回覆，列表要跟上：對話頁開著時每 5 秒看一次，有變才重繪。
+    function ensureChatInflightWatch() {
+      if (chatInflightTimer) return;
+      chatInflightTimer = setInterval(async () => {
+        if (!chatPanelMounted()) { clearInterval(chatInflightTimer); chatInflightTimer = null; return; }
+        if (document.visibilityState !== 'visible') return;
+        if (await fetchChatInflight()) { loadChatHistoryList(); }
+      }, 5000);
+    }
     async function chatTaskName(scheduleId) {
       if (chatTaskNameCache[scheduleId]) return chatTaskNameCache[scheduleId];
       try {
@@ -9920,6 +10117,7 @@
       await fetchChatRunningTasks();
       const bg = chatRunningTasks.filter(r => r && r.origin && r.origin.sessionId === tab.sessionId);
       renderTabBar();
+      loadChatHistoryList();   // CTI-1：背景任務數字變了，列表也要跟上
       const t = activeTab(); if (t) renderBgTaskCards(t);
       if (!bg.length) return;
       const ok = confirm(
@@ -9983,9 +10181,13 @@
           <div class="space-y-1.5"><h4 class="text-base font-display font-semibold text-slate-800 dark:text-slate-200">開始一段新對話</h4>
           <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">從上方選擇模型（Claude / Gemini / Codex），問我關於這個工作區的規格、法規或程式碼。</p></div></div>`;
     }
+    // ISSUE7：主對話畫面是進入 /app/chat 才建立、離開就拆掉的；離開後 #chat-messages-container
+    // 不存在，舊函式（SSE 刷新、回覆到達）不得假設它還在。
+    function chatPanelMounted() { return !!document.getElementById('chat-messages-container'); }
     function renderActiveTab() {
       const tab = activeTab();
       const container = document.getElementById('chat-messages-container');
+      if (!container) return; // 對話頁沒開：安全 no-op（回到對話頁時 mount 會自行 renderActiveTab）
       container.innerHTML = '';
       if (!tab || !tab.messages.length) {
         container.innerHTML = emptyStateHtml();
@@ -10016,12 +10218,11 @@
       if (!bar) return;
       bar.innerHTML = chatTabs.map(t => {
         const active = t.id === activeTabId;
-        const dot = t.inFlight ? '<span class="h-1.5 w-1.5 rounded-full bg-cyan-500 animate-pulse flex-shrink-0"></span>'
+        const dot = t.inFlight ? chatThinkingDotHtml(true)
           : (t.hasNew ? '<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 flex-shrink-0"></span>' : '');
         const pm = providerMeta((t.model || '').split('::')[0]);
-        // CBGU-2：執行中筆數徽章（歸零即消失）。
-        const bgCount = chatRunningCountFor(t.sessionId);
-        const bgBadge = bgCount > 0 ? `<span title="${bgCount} 筆背景任務執行中" class="px-1 min-w-[1.1rem] text-center rounded-full text-[10px] font-bold bg-cyan-500 text-white flex-shrink-0">${bgCount}</span>` : '';
+        // CBGU-2：執行中筆數徽章（歸零即消失）；與對話列表共用 chatBgBadgeHtml。
+        const bgBadge = chatBgBadgeHtml(t.sessionId);
         return `<div data-tab="${t.id}" class="group flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 rounded-t-lg border-b-2 cursor-pointer max-w-[180px] flex-shrink-0 ${active ? 'border-cyan-500 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100' : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100/60 dark:hover:bg-slate-800/40'}">
             <i data-lucide="${pm.icon}" class="h-3.5 w-3.5 ${pm.color} flex-shrink-0"></i>${dot}
             <span class="text-xs truncate">${dgEsc(t.title)}</span>${bgBadge}
@@ -10031,6 +10232,7 @@
       bar.querySelectorAll('[data-tab]').forEach(el => { el.onclick = (e) => { if (e.target.closest('[data-close]')) return; switchTab(el.getAttribute('data-tab')); }; });
       bar.querySelectorAll('[data-close]').forEach(el => { el.onclick = (e) => { e.stopPropagation(); closeTab(el.getAttribute('data-close')); }; });
       const nb = document.getElementById('tab-new-btn'); if (nb) nb.onclick = openNewTab;
+      renderGotoButton();
       if (typeof lucide !== 'undefined') lucide.createIcons();
     }
     function switchTab(tabId) {
@@ -10038,6 +10240,7 @@
       if (!tab) return;
       activeTabId = tabId;
       tab.hasNew = false;
+      setTimeout(chatSyncTouchedActiveTab, 0);   // CTI-5：切回的頁籤若剛被頭像對話動過，自動重讀
       const sel = document.getElementById('chat-model-select');
       if (sel && tab.model) sel.value = tab.model;
       stopSpeech();
@@ -10056,10 +10259,12 @@
       const ta = document.getElementById('chat-input-textarea'); if (ta) ta.value = '';
       switchTab(tab.id);
     }
-    async function openTabForSession(sessionId) {
+    // topic（選用）：從「各處對話」開啟時帶入該筆的主題資訊，存在頁籤上、送出時帶回（CTI-3）。
+    async function openTabForSession(sessionId, topic) {
       const existing = chatTabs.find(t => t.sessionId === sessionId);
-      if (existing) { switchTab(existing.id); return; }
+      if (existing) { if (topic) existing.topic = topic; switchTab(existing.id); return; }
       const tab = createTab({ sessionId, title: '載入中…' });
+      if (topic) tab.topic = topic;
       switchTab(tab.id);
       try {
         const data = await (await fetch('/api/chat/history/' + encodeURIComponent(sessionId))).json();
@@ -10090,7 +10295,7 @@
         tab.messages = data.messages || [];
         tab.pending = data.pending || null;
         tab.title = data.title || deriveTitle(tab.messages);
-        if (activeTabId === tab.id) renderActiveTab(); // does not touch #chat-input-textarea — draft text survives
+        if (activeTabId === tab.id && chatPanelMounted()) renderActiveTab(); // 對話頁沒開就只更新資料；does not touch #chat-input-textarea — draft text survives
         renderTabBar();
         loadChatHistoryList();
       } catch (e) { showToast('刷新對話失敗', 'error'); }
@@ -10163,6 +10368,7 @@
     }
     function finishReattached(tab) {
       tab.inFlight = false; tab.jobId = null;
+      tab.pending = null;   // job finished: clear stale interrupted-turn marker
       if (tab._pollTimer) { clearTimeout(tab._pollTimer); tab._pollTimer = null; }
       if (tab.id === activeTabId) { 
         renderActiveTab(); 
@@ -10442,7 +10648,7 @@
       const hasCascade = msg.role === 'user' && !!target.messages[index + 1] && target.messages[index + 1].role === 'assistant';
       const cascade = await openDeleteMessageModal(msg.role, hasCascade);
       if (cascade === null) return; // cancelled
-      if (!target.sessionId) { showToast('這段對話尚未存檔，無法刪除單則訊息', 'error'); return; }
+      if (!target.sessionId) { showToast('這段對話尚未存檔，無法刪除單則訊息', 'warning'); return; }
       const text = typeof msg.content === 'string' ? msg.content
         : (Array.isArray(msg.content) ? msg.content.filter(c => c.text).map(c => c.text).join('\n') : '');
       try {
@@ -10504,15 +10710,225 @@
     }
 
     // Load list of past chat sessions
+    // CTI-3：列表模式（一般對話／各處對話），記住上次選擇。
+    function chatListMode() { return localStorage.getItem('hana_chat_list_mode') === 'topic' ? 'topic' : 'general'; }
+    function setChatListMode(mode) {
+      localStorage.setItem('hana_chat_list_mode', mode === 'topic' ? 'topic' : 'general');
+      loadChatHistoryList();
+    }
+    function renderChatListModeButtons() {
+      const mode = chatListMode();
+      document.querySelectorAll('#chat-list-mode [data-list-mode]').forEach(b => {
+        const on = b.getAttribute('data-list-mode') === mode;
+        b.className = 'flex-1 text-xs font-semibold px-2 py-1 rounded-lg transition-colors ' + (on
+          ? 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100/60 dark:hover:bg-slate-800/40');
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+    // CTI-4（SPEC-chat-topic-index.md §3.4）：「前往」＝跳到那一處＋打開頭像對話並續接「這一段」。
+    // item:true＝該功能的檢視有 openItem()，能直接打開那一筆；否則只能跳到功能清單（會誠實告知，不靜默跳錯）。
+    const CHAT_TOPIC_GOTO = {
+      file:       { route: '/app/documents',  name: '文件管理', item: true },
+      meeting:    { route: '/app/meeting',    name: 'AI 會議', item: true },
+      schedule:   { route: '/app/schedule',   name: '排程任務', item: true },
+      issue:      { route: '/app/issues',     name: '問題回報', item: true },
+      whiteboard: { route: '/app/whiteboard', name: '白板', item: true },
+      pm:         { route: '/app/pm',         name: '專案管理', item: false },
+      uidesign:   { route: '/app/uidesign',   name: 'UI 設計系統', item: false },
+      notes:      { route: '/app/notes',      name: '便條貼', item: false },
+      barcodes:   { route: '/app/barcodes',   name: '條碼產生器', item: false },
+      teleprompter: { route: '/app/teleprompter', name: '提詞器', item: false },
+      usage:      { route: '/app/usage',      name: '用量統計', item: false },
+      codegraph:  { route: '/app/codegraph',  name: 'CodeGraph 探索器', item: false },
+      docgraph:   { route: '/app/docgraph',   name: 'DocGraph 知識圖譜', item: false },
+    };
+    // 回傳 {ok, reason?, route, precise, name, hint}。已不存在者 ok:false 並說明原因（D6）。
+    function chatTopicGotoInfo(t) {
+      if (!t) return null;
+      if (t.exists === false) return { ok: false, reason: '這個對象已經不存在了（可能被刪除或改名），無法前往；對話仍可查看與接續' };
+      const g = CHAT_TOPIC_GOTO[t.kind];
+      if (!g) return { ok: false, reason: '這種對話還不支援前往（找不到對應的功能頁）' };
+      const isList = t.level === 'list';
+      const precise = !!g.item && !isList;
+      const hint = precise ? ('前往「' + g.name + '」中的這一筆，並打開頭像對話')
+        : isList ? ('前往「' + g.name + '」清單，並打開頭像對話')
+        : ('只能跳到「' + g.name + '」清單（這個功能還不能直接指到那一筆），並打開頭像對話');
+      return { ok: true, route: g.route, precise, name: g.name, hint, isList };
+    }
+    // 「前往」按鈕（D3/D6）：只在主題對話的頁籤出現；已不存在者停用並說明原因。
+    function renderGotoButton() {
+      const b = document.getElementById('chat-goto-btn');
+      if (!b) return;
+      const t = activeTab() && activeTab().topic;
+      b.classList.toggle('hidden', !t);
+      if (!t) return;
+      const info = chatTopicGotoInfo(t);
+      const ok = !!(info && info.ok);
+      b.disabled = !ok;
+      b.title = ok ? info.hint : (info ? info.reason : '');
+      b.classList.toggle('opacity-60', !ok);
+      b.classList.toggle('cursor-not-allowed', !ok);
+      b.classList.toggle('text-slate-400', !ok);
+      b.classList.toggle('text-cyan-600', ok);
+      b.classList.toggle('hover:text-cyan-700', ok);
+      b.onclick = ok ? gotoTopicChat : null;
+    }
+    // 主題對話 → 頭像對話用的 context 內容（清單層級不帶單筆識別）。
+    function chatTopicPayload(t) {
+      const id = String(t.key || '').slice(String(t.kind || t.contextKind || '').length + 1);
+      const payload = {};
+      if (t.level === 'list') return payload;
+      const kind = t.kind || t.contextKind;
+      if (kind === 'file') payload.filePath = id;
+      else if (kind === 'meeting') payload.meetingId = id;
+      else if (kind === 'schedule') payload.scheduleId = id;
+      else if (kind === 'issue') { payload.scope = 'detail'; payload.issueId = parseInt(id, 10) || id; }
+      else if (kind === 'whiteboard') payload.boardId = id;
+      else if (kind === 'pm') payload.pmProjectIds = t.pmProjectIds || id.split(',').filter(Boolean);
+      return payload;
+    }
+    function chatTopicToContext(t) {
+      return { kind: t.kind, key: t.key, label: t.contextLabel || t.label || t.kind, payload: chatTopicPayload(t) };
+    }
+    // 打開頭像浮動對話並直接續接指定 sessionId（不跳續接選單）。脈絡優先用目前檢視即時的 getChatContext()（key 相同時，
+    // 內容最完整，例如白板縮圖）；對不上就用該筆對話記錄的位置組出來。
+    async function openFloatChatForSession(t, sessionId) {
+      let ctx = null;
+      try { const live = (window.router && router.getChatContext) ? router.getChatContext() : null; if (live && live.key === t.key) ctx = live; } catch (e) {}
+      if (!ctx) ctx = chatTopicToContext(t);
+      fcStopWatch();
+      document.getElementById('float-chat').classList.remove('hidden');
+      _showFloatChatTail();
+      floatChat.open = true;
+      if (floatChat.minimized) minimizeFloatChat();
+      if (!fcInteractionsInit) { initFloatChatInteractions(); fcInteractionsInit = true; }
+      fcSyncModelOptions();
+      floatChatMeetingId = null; floatChat.meetingId = null; floatChat.pmProjectIds = null; floatChat.filePath = null;
+      floatChat.context = ctx; floatChat.ctxKey = ctx.key;
+      document.getElementById('float-chat-title').innerText = '討論：' + (ctx.label || '');
+      await fcResume(sessionId);
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+    }
+    let _chatGotoBusy = false;
+    async function gotoTopicChat() {
+      const tab = activeTab();
+      const t = tab && tab.topic;
+      const info = chatTopicGotoInfo(t);
+      if (!info || !info.ok) { showToast(info ? info.reason : '沒有可前往的對象', 'error'); return; }
+      if (_chatGotoBusy || !tab.sessionId) return;
+      _chatGotoBusy = true;
+      const sid = tab.sessionId;
+      let msg = info.hint.replace('，並打開頭像對話', '') + '，已打開頭像對話';
+      let toastKind = 'success';
+      try {
+        await router.navigate(info.route);
+        if (info.precise) {
+          try {
+            const done = await router.openItem(t.key);
+            if (!done) { msg = '只能跳到「' + info.name + '」清單（這個檢視還不能直接指到那一筆），已打開頭像對話'; toastKind = 'info'; }
+          } catch (e) {
+            // 文件特例：登錄表沒有它的檔案，退回檔案檢視（wiki）直接開該檔。
+            if (t.kind === 'file' && typeof loadFile === 'function') {
+              try { await loadFile(t.key.slice(5), false); msg = '文件登錄表找不到它，改在檔案檢視開啟，已打開頭像對話'; toastKind = 'info'; }
+              catch (e2) { msg = '找不到那一筆（' + (e.message || e) + '），停在「' + info.name + '」清單，已打開頭像對話'; toastKind = 'info'; }
+            } else { msg = '找不到那一筆（' + (e.message || e) + '），停在「' + info.name + '」清單，已打開頭像對話'; toastKind = 'info'; }
+          }
+        }
+        await openFloatChatForSession(t, sid);
+        showToast(msg, toastKind);
+      } catch (e) {
+        showToast('前往失敗：' + (e.message || e), 'error');
+      } finally { _chatGotoBusy = false; }
+    }
+    // CTI-5 反向同步：頭像對話送出（回覆到達）後，AI 對話頁若有同一段對話的頁籤，開著就立刻重讀、否則切回時重讀。
+    const _chatTouchedByFloat = new Set();
+    function chatMarkTouchedByFloat(sessionId) {
+      if (!sessionId) return;
+      _chatTouchedByFloat.add(sessionId);
+      chatSyncTouchedActiveTab();
+    }
+    function chatSyncTouchedActiveTab() {
+      try {
+        const tab = activeTab();
+        if (!tab || !tab.sessionId || !_chatTouchedByFloat.has(tab.sessionId)) return;
+        if (!chatPanelMounted() || tab.inFlight) return;
+        _chatTouchedByFloat.delete(tab.sessionId);
+        refreshActiveChatTab();
+      } catch (e) {}
+    }
+    // 各處對話：送出時帶回該筆的主題脈絡（SPEC-chat-topic-index.md §3.3）——伺服器端 saveChatSession 本來就會保留舊的
+    // contextKind／filePath…；這裡再明帶一次，讓提示詞也拿得到「這是哪一處的對話」，不會變回一般對話。
+    function chatTopicSendFields(t) {
+      if (!t) return {};
+      const out = {};
+      if (t.filePath) out.filePath = t.filePath;
+      if (t.meetingId) out.meetingId = t.meetingId;
+      if (t.pmProjectIds) out.pmProjectIds = t.pmProjectIds;
+      if (t.contextKind) {
+        const payload = chatTopicPayload(t);
+        out.context = { kind: t.contextKind, key: t.contextKey, label: t.contextLabel, payload };
+      }
+      return out;
+    }
+    const CHAT_TOPIC_KIND_LABEL = { file: '文件', meeting: '會議', pm: '專案管理', schedule: '排程', issue: '問題回報', whiteboard: '白板', uidesign: 'UI 設計', notes: '便條貼', barcodes: '條碼產生器', teleprompter: '提詞器', usage: '用量', codegraph: 'CodeGraph', docgraph: 'DocGraph' };
+    function renderTopicChatList(listContainer, list) {
+      if (!list.length) {
+        listContainer.innerHTML = '<div class="text-[11px] text-slate-400 dark:text-slate-500 text-center py-6">還沒有在各功能裡聊過的對話</div>';
+        return;
+      }
+      const groups = new Map();
+      list.forEach(h => { if (!groups.has(h.kind)) groups.set(h.kind, []); groups.get(h.kind).push(h); });
+      // 組內已依時間新到舊；組與組之間也依「該組最新一筆」排。
+      [...groups.entries()].sort((a, b) => String(b[1][0].updatedAt || '').localeCompare(String(a[1][0].updatedAt || ''))).forEach(([kind, items]) => {
+        const head = document.createElement('div');
+        head.className = 'text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider px-1 pt-2';
+        head.setAttribute('data-topic-group', kind);
+        head.textContent = (CHAT_TOPIC_KIND_LABEL[kind] || kind) + '（' + items.length + '）';
+        listContainer.appendChild(head);
+        items.forEach(h => {
+          const _at = activeTab();
+          const isActive = _at && h.sessionId === _at.sessionId;
+          const gone = h.exists === false;
+          const tag = (txt, cls) => `<span class="px-1 rounded text-[10px] flex-shrink-0 ${cls}">${txt}</span>`;
+          const chips = (h.level === 'list' ? tag('清單', 'bg-slate-200/70 dark:bg-slate-700/60 text-slate-500 dark:text-slate-300') : '')
+            + (gone ? tag('已不存在', 'bg-rose-500/10 text-rose-600 dark:text-rose-400') : '')
+            + (h.exists === null && h.level !== 'list' ? tag('不確定', 'bg-amber-500/10 text-amber-600 dark:text-amber-400') : '');
+          const item = document.createElement('div');
+          item.setAttribute('data-topic-session', h.sessionId);
+          item.className = `rounded-lg transition-all border border-transparent ${isActive ? 'bg-slate-200/80 dark:bg-slate-800/80' : 'hover:bg-slate-100/50 dark:hover:bg-slate-800/30'} ${gone ? 'opacity-50' : ''}`;
+          item.innerHTML = `
+            <button class="w-full text-left px-3 py-2 rounded-lg text-xs flex flex-col space-y-0.5">
+              <div class="flex items-center gap-1.5">${chatThinkingDotHtml(chatIsThinking(h.sessionId))}<div class="truncate font-semibold ${isActive ? 'text-cyan-600 dark:text-cyan-400' : 'text-slate-800 dark:text-slate-200'}">${dgEsc(h.title)}</div>${chatBgBadgeHtml(h.sessionId)}</div>
+              <div class="flex items-center gap-1.5 min-w-0"><span class="truncate text-[10px] text-slate-500 dark:text-slate-400">${dgEsc(h.label)}</span>${chips}</div>
+              <div class="text-[10px] text-slate-400 dark:text-slate-500 font-mono">${new Date(h.updatedAt).toLocaleDateString()} · ${h.msgCount} 則</div>
+            </button>`;
+          item.querySelector('button').onclick = () => openTabForSession(h.sessionId, h);
+          listContainer.appendChild(item);
+        });
+      });
+    }
     async function loadChatHistoryList() {
       const listContainer = document.getElementById('chat-history-list');
       // §V11: 聊天面板由 views/chat.js 動態掛載；未掛載時直接跳過，mount() 之後會再呼叫一次
       if (!listContainer) return;
+      chatSyncTouchedActiveTab();   // CTI-5 反向同步：頭像對話動過的對話，頁籤在這裡補讀
       try {
-        const res = await fetch('/api/chat/history');
+        const mode = chatListMode();
+        // CTI-1：列表、伺服器上仍在回覆中的對話一起取（頁籤已關的對話也要能亮藍點）。
+        const [res] = await Promise.all([fetch(mode === 'topic' ? '/api/chat/history?scope=topic' : '/api/chat/history'), fetchChatInflight()]);
         const list = await res.json();
-        
+        ensureChatInflightWatch();
+        renderChatListModeButtons();
+        if (chatListMode() !== mode) return;   // 等待期間又切了模式：讓較新的那一次來畫
+
         listContainer.innerHTML = '';
+        if (mode === 'topic') {
+          renderTopicChatList(listContainer, Array.isArray(list) ? list : []);
+          if (typeof lucide !== 'undefined') lucide.createIcons();
+          renderGotoButton();
+          return;
+        }
         if (list.length === 0) {
           listContainer.innerHTML = '<div class="text-[11px] text-slate-400 dark:text-slate-500 text-center py-6">無歷史對話記錄</div>';
           return;
@@ -10529,13 +10945,12 @@
 
           // CBGU-2：歷史對話清單的執行中筆數徽章（資料來源與分頁徽章同一份 chatRunningTasks，
           // 已依 origin.sessionId 精確比對，歸零即消失）。
-          const bgCount = chatRunningCountFor(h.sessionId);
-          const bgBadge = bgCount > 0 ? `<span title="${bgCount} 筆背景任務執行中" class="px-1 min-w-[1.1rem] text-center rounded-full text-[10px] font-bold bg-cyan-500 text-white flex-shrink-0">${bgCount}</span>` : '';
+          const bgBadge = chatBgBadgeHtml(h.sessionId);   // CTI-1：與頁籤共用同一個函式
           const item = document.createElement('div');
           item.className = `group relative rounded-lg ${bgClass} transition-all border border-transparent`;
           item.innerHTML = `
             <button class="w-full text-left pl-3 pr-14 py-2 rounded-lg text-xs flex flex-col space-y-0.5">
-              <div class="flex items-center gap-1.5"><div class="truncate font-semibold ${titleColor}">${dgEsc(h.title)}</div>${bgBadge}</div>
+              <div class="flex items-center gap-1.5">${chatThinkingDotHtml(chatIsThinking(h.sessionId))}<div class="truncate font-semibold ${titleColor}">${dgEsc(h.title)}</div>${bgBadge}</div>
               <div class="text-[10px] text-slate-400 dark:text-slate-500 font-mono">${formattedTime}</div>
             </button>
             <button title="重新命名" data-rename="${dgEsc(h.sessionId)}" class="opacity-0 group-hover:opacity-100 absolute right-8 top-2 p-1 rounded text-slate-400 hover:text-cyan-500 hover:bg-cyan-500/10 transition-all">
@@ -10550,6 +10965,7 @@
           listContainer.appendChild(item);
         });
         if (typeof lucide !== 'undefined') lucide.createIcons();
+        renderGotoButton();
       } catch (err) {
         console.warn('Failed to load chat history list:', err);
       }
@@ -10941,7 +11357,7 @@
       if (mode !== 'meOnly') loopbackClear('chat-loopback-input');
       clearCommand(); hideCmdMenu();
 
-      tab.inFlight = true;
+      tab.inFlight = true; tab.pending = null;   // new turn started: drop stale interrupted-turn marker
       tab.startT = Date.now();
       tab.abortController = new AbortController();
       // Client-generated job id so Stop can abort the exact server job (and a future reopen can
@@ -10949,6 +11365,7 @@
       tab.jobId = 'job_' + tab.id + '_' + Date.now();
       setSendButtonState(true);
       renderTabBar();
+      loadChatHistoryList();   // CTI-1：開始回覆時列表也要亮藍點
       const loaderId = 'chat-loader-' + tab.id;
       appendLoadingUI(loaderId, providerDisplayName(tab.model), tab.model);
       selectRandomThinkingState();
@@ -10958,15 +11375,16 @@
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: sent.sessionId, messages: sent.messages, model: sent.model, effort: sent.effort, jobId: sent.jobId }),
+          body: JSON.stringify(Object.assign({ sessionId: sent.sessionId, messages: sent.messages, model: sent.model, effort: sent.effort, jobId: sent.jobId }, chatTopicSendFields(sent.topic))),
           signal: sent.abortController.signal
         });
         if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `HTTP ${res.status}`); }
         const data = await res.json();
         sent.sessionId = data.sessionId;
         sent.messages = data.history;
+        sent.pending = null;   // reply landed: clear stale interrupted-turn marker
         sent.inFlight = false; sent.abortController = null;
-        if (sent.id === activeTabId) {
+        if (sent.id === activeTabId && chatPanelMounted()) {
           const ld = document.getElementById(loaderId); if (ld) ld.remove();
           appendMessageToUI("assistant", data.reply, data.trace, { provider: data.provider, model: data.model, elapsedMs: data.elapsedMs, thinking: data.thinking, interrupted: data.interrupted, reason: data.reason, resetAt: data.resetAt }, null, null, null, new Date().toISOString());
           setSendButtonState(false);
@@ -10991,7 +11409,7 @@
       } catch (err) {
         sent.inFlight = false; sent.abortController = null;
         const prov = (sent.model || '').split('::')[0];
-        if (sent.id === activeTabId) {
+        if (sent.id === activeTabId && chatPanelMounted()) {
           const ld = document.getElementById(loaderId); if (ld) ld.remove();
           if (err.name === 'AbortError') appendMessageToUI("assistant", '⏹️ 已中斷思考。', null, { provider: prov });
           else { showToast(`問答失敗: ${err.message}`, 'error'); appendMessageToUI("assistant", `❌ **錯誤**: 無法獲取回覆。原因: ${err.message}`, null, { provider: prov }); }
@@ -11001,6 +11419,7 @@
           sent.hasNew = true; showToast(`「${sent.title}」回覆失敗`, 'error');
         }
         renderTabBar();
+        loadChatHistoryList();
       }
     }
 
@@ -11087,6 +11506,7 @@
     }
     function appendMessageToUI(role, text, trace = null, meta = null, turns = null, attachments = null, index = null, ts = null) {
       const container = document.getElementById('chat-messages-container');
+      if (!container) return; // 對話頁沒開（已拆掉）：安全 no-op
       const row = document.createElement('div');
       row.className = 'w-full max-w-3xl mx-auto relative group';
 
@@ -11235,6 +11655,7 @@
     // Loading indicator — matches the centered message layout, with the provider avatar
     function appendLoadingUI(loaderId, providerName, modelValue) {
       const container = document.getElementById('chat-messages-container');
+      if (!container) return; // 對話頁沒開：不畫 loader
       const pm = providerMeta((modelValue || '').split('::')[0]);
       const tabId = (loaderId || '').replace('chat-loader-', '');
       const row = document.createElement('div');
@@ -11404,6 +11825,7 @@
       <div class="flex items-center gap-1 flex-shrink-0">
         <select id="float-chat-model" title="模型" onchange="fcOnModelChange(this.value)" class="text-[10px] bg-transparent text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 max-w-[120px] focus:outline-none"></select>
         <select id="float-chat-effort" title="推理強度" class="text-[10px] bg-transparent text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 max-w-[90px] focus:outline-none"></select>
+        <button id="float-chat-refresh-btn" onclick="fcRefresh()" title="刷新對話（重新讀取這段對話）" class="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40"><i data-lucide="rotate-cw" class="h-3.5 w-3.5 text-slate-500"></i></button>
         <button onclick="minimizeFloatChat()" title="收合／展開" class="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700"><i data-lucide="minus" class="h-3.5 w-3.5 text-slate-500"></i></button>
         <button onclick="closeFloatChat()" title="關閉" class="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700"><i data-lucide="x" class="h-3.5 w-3.5 text-slate-500"></i></button>
       </div>
@@ -11634,12 +12056,21 @@
 
   <script src="/shell/avatar-tts.js"></script>
   <script src="/shell/issue-report-ui.js"></script>
+  <script src="/shell/issue-auto-report.js"></script>
   <script>
     // DOC-J6: close filter popover on outside click
     document.addEventListener('click', function(e) {
       const pop = document.getElementById('doc-filter-popover');
       const btn = document.getElementById('doc-filter-btn');
       if (pop && pop.classList.contains('open') && !pop.contains(e.target) && !btn.contains(e.target)) {
+        pop.classList.remove('open');
+      }
+    });
+    // DOCSORT: close sort popover on outside click
+    document.addEventListener('click', function(e) {
+      const pop = document.getElementById('doc-sort-popover');
+      const btn = document.getElementById('doc-sort-btn');
+      if (pop && pop.classList.contains('open') && !pop.contains(e.target) && btn && !btn.contains(e.target)) {
         pop.classList.remove('open');
       }
     });
@@ -12295,6 +12726,7 @@
       const data = await r.json();
       _docList = (data.ok && Array.isArray(data.documents)) ? data.documents : [];
       _refreshDocTypeChips();
+      _loadDocSort();
       renderDocList();
     } catch(e) {
       document.getElementById('doc-list').innerHTML = `<div class="p-6 text-center text-red-400 text-sm">載入失敗：${escHtml(e.message)}</div>`;
@@ -12382,16 +12814,205 @@
   // <script>'s _docActiveId/_docList (module scope doesn't cross script-type boundaries) — so expose
   // the currently-open document as a small window-level getter for its getChatContext() to call.
   window.getActiveDocContext = function () {
-    if (!_docActiveId) return null;
-    const doc = _docList.find(d => d.id === _docActiveId);
+    // DOCSORT-5：詳細資訊視窗開著時，脈絡以該文件為準（指揮官正在看它）；viewNote 附排序與詳細資訊。
+    const infoDoc = _docInfoState ? _docList.find(d => d.id === _docInfoState.id) : null;
+    const doc = infoDoc || (_docActiveId ? _docList.find(d => d.id === _docActiveId) : null);
     if (!doc || !doc.mdPath) return null;
-    return { filePath: doc.mdPath, label: _docDisplayName(doc) };
+    let note = '清單排序：' + _docSortLabel(_docSort, true) + '（建立時間＝bornAt||convertedAt；最後修改＝updatedAt）';
+    if (infoDoc) note += '\n詳細資訊視窗開啟中：\n' + _docInfoText(infoDoc, _docInfoState.info);
+    return { filePath: doc.mdPath, label: _docDisplayName(doc), viewNote: note };
   };
+
+  // CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——在文件清單選中 md 路徑對得上的那份文件。
+  // 登錄表可能還在載入（view mount 時才非同步載），最多等 3 秒；找不到回 false，由呼叫端決定退路。
+  window.gotoDocByMdPath = async function (mdPath) {
+    const norm = x => String(x || '').replace(/\\/g, '/').toLowerCase();
+    for (let i = 0; i < 30 && !_docList.length; i++) await new Promise(r => setTimeout(r, 100));
+    const doc = _docList.find(d => norm(d.mdPath) === norm(mdPath));
+    if (!doc) return false;
+    await selectDocument(doc.id);
+    return true;
+  };
+
+  // ── DOCSORT：排序／時間格式化純函式（無 DOM 依賴；_tmp/docsort 鏡射測試直接從本區塊擷取執行）──
+  // <DOCSORT-PURE>
+  const _DOC_SORT_BY_LABEL = { name: '檔名', created: '建立日期', modified: '最近修改' };
+  const _DOC_SORT_BY_SHORT = { name: '檔名', created: '建立', modified: '修改' };
+  // 建立時間＝bornAt||convertedAt；最後修改＝updatedAt（registry 每次變更都會刷新）。
+  function _docCreatedAt(d)  { return (d && (d.bornAt || d.convertedAt)) || ''; }
+  function _docModifiedAt(d) { return (d && d.updatedAt) || ''; }
+  function _docTimeMs(s) { const t = s ? Date.parse(s) : NaN; return isNaN(t) ? null : t; }
+  // 本地時間格式（不可用 toISOString 切字串——那是 UTC，會差時區甚至差一天）。
+  function _docFmtTime(s, mode) {
+    const t = _docTimeMs(s);
+    if (t === null) return '--';
+    const d = new Date(t), p = n => String(n).padStart(2, '0');
+    const hm = p(d.getHours()) + ':' + p(d.getMinutes());
+    if (mode === 'short') return p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + hm;
+    const ymd = d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate());
+    return mode === 'sec' ? ymd + ' ' + hm + ':' + p(d.getSeconds()) : ymd + ' ' + hm;
+  }
+  // 缺時間者一律排最後（升降冪皆然）；檔名用 zh-Hant＋numeric 自然排序。
+  function _docSortList(list, sort, nameFn) {
+    const sign = sort.dir === 'asc' ? 1 : -1;
+    const keyOf = d => sort.by === 'created' ? _docTimeMs(_docCreatedAt(d))
+                     : sort.by === 'modified' ? _docTimeMs(_docModifiedAt(d)) : null;
+    return list.slice().sort((a, b) => {
+      if (sort.by === 'name') return sign * String(nameFn(a)).localeCompare(String(nameFn(b)), 'zh-Hant', { numeric: true });
+      const ka = keyOf(a), kb = keyOf(b);
+      if (ka === null && kb === null) return 0;
+      if (ka === null) return 1;
+      if (kb === null) return -1;
+      return sign * (ka - kb);
+    });
+  }
+  function _docSortLabel(sort, long) {
+    return (long ? _DOC_SORT_BY_LABEL : _DOC_SORT_BY_SHORT)[sort.by] + (sort.dir === 'asc' ? ' ↑' : ' ↓') + (long ? (sort.dir === 'asc' ? '（升冪）' : '（降冪）') : '');
+  }
+  // </DOCSORT-PURE>
+
+  // 排序選擇存 localStorage（key 含工作區，互不影響）；預設「最近修改·降冪」。
+  let _docSort = { by: 'modified', dir: 'desc' };
+  function _docSortKey() { return 'doc_sort:' + (sessionStorage.getItem('current_workspace') || ''); }
+  function _loadDocSort() {
+    _docSort = { by: 'modified', dir: 'desc' };
+    try {
+      const v = JSON.parse(localStorage.getItem(_docSortKey()) || 'null');
+      if (v && _DOC_SORT_BY_LABEL[v.by] && (v.dir === 'asc' || v.dir === 'desc')) _docSort = { by: v.by, dir: v.dir };
+    } catch (_) {}
+    _updateSortBtn();
+  }
+  function _updateSortBtn() {
+    const btn = document.getElementById('doc-sort-btn');
+    if (!btn) return;
+    btn.textContent = _docSortLabel(_docSort, false) + ' ▾';
+    btn.title = '排序：' + _docSortLabel(_docSort, true);
+    btn.classList.toggle('is-custom', !(_docSort.by === 'modified' && _docSort.dir === 'desc'));
+    document.querySelectorAll('.doc-sort-chip').forEach(c => {
+      c.classList.toggle('active', c.dataset.group === 'by' ? c.dataset.value === _docSort.by : c.dataset.value === _docSort.dir);
+    });
+  }
+  function setDocSort(group, value) {
+    if (group === 'by' && _DOC_SORT_BY_LABEL[value]) _docSort.by = value;
+    else if (group === 'dir' && (value === 'asc' || value === 'desc')) _docSort.dir = value;
+    else return;
+    try { localStorage.setItem(_docSortKey(), JSON.stringify(_docSort)); } catch (_) {}
+    _updateSortBtn();
+    renderDocList();
+  }
+  function toggleDocSortPopover(e) {
+    e.stopPropagation();
+    const pop = document.getElementById('doc-sort-popover');
+    if (pop) pop.classList.toggle('open');
+  }
+
+  // ── DOCSORT-3：ⓘ 詳細資訊小視窗（modal；開窗才呼叫 /info，清單本身不呼叫）──
+  let _docInfoState = null;   // { id, info|null, err|null }
+  function _docWinPath(p) { return p ? String(p).replace(/\//g, '\\') : ''; }
+  function _docFmtSize(n) {
+    if (n === null || n === undefined) return '';
+    return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+  }
+  // 逐列資料：[{label, value, sub?, copy?}]；視窗渲染與頭像脈絡文字共用。
+  function _docInfoRows(d, info) {
+    const src = info && info.source, md = info && info.md;
+    const rows = [
+      { label: '檔名', value: _docDisplayName(d), copy: true },
+      { label: '型別', value: _docTypeLabel(d.type) },
+      { label: '來源', value: d.origin === 'generated' ? '生成' : '匯入' },
+      { label: '修改次數', value: String(d.revisions || 0) },
+      { label: '未寫回真身', value: d.dirty ? '有（工作複本已編輯、尚未寫回真身）' : '無' },
+      { label: '建立時間', value: _docFmtTime(_docCreatedAt(d), 'sec'), copy: true },
+      { label: '最後修改時間', value: _docFmtTime(_docModifiedAt(d), 'sec'), copy: true },
+    ];
+    if (!info) {
+      rows.push({ label: '真身路徑', value: '載入中…' }, { label: 'md 路徑', value: '載入中…' });
+    } else {
+      const srcMissing = !d.sourcePath || !src || !src.absPath;
+      let sv = srcMissing ? 'N/A' : _docWinPath(src.absPath);
+      if (!srcMissing && !src.exists) sv += '（檔案不存在）';
+      rows.push({ label: '真身實體路徑', value: sv, copy: !srcMissing ? _docWinPath(src.absPath) : false });
+      if (src && src.exists) {
+        rows.push({ label: '真身檔案大小', value: _docFmtSize(src.size) + '（' + src.size + ' bytes）' });
+        rows.push({ label: '真身系統修改', value: _docFmtTime(src.mtime, 'sec'), copy: true });
+      }
+      rows.push({ label: 'md 檔路徑', value: md && md.absPath ? _docWinPath(md.absPath) + (md.exists ? '' : '（檔案不存在）') : 'N/A',
+                  sub: d.mdPath ? '工作區相對：' + d.mdPath : '', copy: md && md.absPath ? _docWinPath(md.absPath) : false });
+    }
+    rows.push({ label: '文件 id', value: d.id, copy: true });
+    return rows;
+  }
+  function _docInfoText(d, info) {
+    return _docInfoRows(d, info).map(r => r.label + '：' + r.value + (r.sub ? '（' + r.sub + '）' : '')).join('\n');
+  }
+  function _docInfoRender() {
+    const box = document.getElementById('doc-info-modal');
+    if (!box || !_docInfoState) return;
+    const d = _docList.find(x => x.id === _docInfoState.id);
+    if (!d) return;
+    const rows = _docInfoRows(d, _docInfoState.info);
+    box.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">'
+      + '<div style="font-size:14px;font-weight:700">詳細資訊</div>'
+      + '<button type="button" id="doc-info-close" style="font-size:18px;line-height:1;color:#94a3b8;background:none;border:none;cursor:pointer" title="關閉 (Esc)">×</button></div>'
+      + (_docInfoState.err ? '<div style="padding:0 16px 8px;font-size:12px;color:#ef4444">路徑資訊載入失敗：' + escHtml(_docInfoState.err) + '</div>' : '')
+      + rows.map((r, i) =>
+          '<div class="doc-info-row"><div class="doc-info-label">' + escHtml(r.label) + '</div>'
+          + '<div class="doc-info-val">' + escHtml(r.value) + (r.sub ? '<small>' + escHtml(r.sub) + '</small>' : '') + '</div>'
+          + (r.copy ? '<button type="button" class="doc-info-copy" data-i="' + i + '">複製</button>' : '') + '</div>').join('');
+    document.getElementById('doc-info-close').onclick = closeDocInfo;
+    box.querySelectorAll('.doc-info-copy').forEach(b => {
+      b.onclick = async () => {
+        const r = rows[+b.dataset.i];
+        const txt = typeof r.copy === 'string' ? r.copy : r.value;
+        try { await navigator.clipboard.writeText(txt); b.textContent = '已複製'; } catch (_) { b.textContent = '請手動選取'; }
+        setTimeout(() => { b.textContent = '複製'; }, 1200);
+      };
+    });
+  }
+  async function openDocInfo(id) {
+    const d = _docList.find(x => x.id === id);
+    if (!d) return;
+    let ov = document.getElementById('doc-info-overlay');
+    if (!ov) {
+      ov = document.createElement('div');
+      ov.id = 'doc-info-overlay';
+      ov.innerHTML = '<div id="doc-info-modal" role="dialog" aria-modal="true" aria-label="文件詳細資訊"></div>';
+      ov.addEventListener('mousedown', e => { if (e.target === ov) closeDocInfo(); });
+      document.body.appendChild(ov);
+    }
+    _docInfoState = { id, info: null, err: null };
+    _docInfoRender();
+    ov.classList.add('open');
+    const ws = sessionStorage.getItem('current_workspace') || '';
+    try {
+      const r = await fetch('/api/documents/' + encodeURIComponent(id) + '/info', { headers: { 'X-Workspace': ws } });
+      const data = await r.json();
+      if (!_docInfoState || _docInfoState.id !== id) return;   // 期間已關閉／換開別份
+      if (!r.ok || !data.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      _docInfoState.info = data;
+    } catch (e) {
+      if (!_docInfoState || _docInfoState.id !== id) return;
+      _docInfoState.err = e.message;
+      _docInfoState.info = { source: null, md: null };
+    }
+    _docInfoRender();
+  }
+  function closeDocInfo() {
+    _docInfoState = null;
+    const ov = document.getElementById('doc-info-overlay');
+    if (ov) ov.classList.remove('open');
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _docInfoState) closeDocInfo(); });
+  window.openDocInfo = openDocInfo;
+  window.closeDocInfo = closeDocInfo;
+  window.setDocSort = setDocSort;
+  window.toggleDocSortPopover = toggleDocSortPopover;
 
   // ── Render document list (DOC-J6: origin badge + modified dot + multi-filter) ─
   function renderDocList() {
     const search = (document.getElementById('doc-search')?.value || '').toLowerCase().trim();
-    const filtered = _docList.filter(d => {
+    const filtered = _docSortList(_docList.filter(d => {
       const matchType   = _docFilters.types.size === 0   || _docFilters.types.has(_normalizeDocType(d.type));
       const matchOrigin = _docFilters.origins.size === 0 || _docFilters.origins.has(d.origin || '');
       const revs = d.revisions || 0;
@@ -12402,7 +13023,7 @@
         || _docDisplayName(d).toLowerCase().includes(search)
         || (d.sourcePath || '').toLowerCase().includes(search);
       return matchType && matchOrigin && matchState && matchQ;
-    });
+    }), _docSort, _docDisplayName);
 
     const list = document.getElementById('doc-list');
     if (!list) return;
@@ -12429,8 +13050,14 @@
       const typeBadge = d.type
         ? '<span class="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/70 text-slate-500 dark:text-slate-400 font-mono">' + escHtml(_docTypeLabel(d.type)) + '</span>'
         : '';
-      return '<button onclick="selectDocument(\'' + escHtml(d.id) + '\')" data-doc-id="' + escHtml(d.id) + '"'
-        + ' class="doc-list-item w-full text-left px-4 py-3 border-b border-slate-100 dark:border-slate-800/60'
+      const modIso = _docModifiedAt(d);
+      const modTime = '<span class="doc-mod-time" title="最後修改 ' + escHtml(_docFmtTime(modIso, 'sec')) + '">'
+        + '<span class="doc-mod-full">' + escHtml(_docFmtTime(modIso, 'full')) + '</span>'
+        + '<span class="doc-mod-short">' + escHtml(_docFmtTime(modIso, 'short')) + '</span></span>';
+      return '<div class="doc-list-row">'
+        + '<button type="button" class="doc-info-btn" title="詳細資訊" aria-label="詳細資訊" onclick="event.stopPropagation();openDocInfo(\'' + escHtml(d.id) + '\')"><i data-lucide="info" class="h-3.5 w-3.5"></i></button>'
+        + '<button onclick="selectDocument(\'' + escHtml(d.id) + '\')" data-doc-id="' + escHtml(d.id) + '"'
+        + ' class="doc-list-item w-full text-left pl-4 pr-8 py-3 border-b border-slate-100 dark:border-slate-800/60'
         + ' hover:bg-slate-100/60 dark:hover:bg-slate-800/40 transition-colors'
         + (d.id === _docActiveId ? ' doc-list-active' : '') + '">'
         + '<div class="flex items-center gap-1 min-w-0">'
@@ -12438,8 +13065,8 @@
         +   modDot
         + '</div>'
         + '<div class="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5" title="' + escHtml(d.sourcePath || '') + '">' + escHtml(d.sourcePath || '') + '</div>'
-        + '<div class="flex items-center gap-1 mt-1 flex-wrap">' + originBadge + typeBadge + dirtyBadge + '</div>'
-        + '</button>';
+        + '<div class="flex items-center gap-1 mt-1 flex-wrap">' + originBadge + typeBadge + dirtyBadge + modTime + '</div>'
+        + '</button></div>';
     }).join('');
 
     if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [list] });

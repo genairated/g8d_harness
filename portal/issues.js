@@ -82,6 +82,38 @@ function saveImages(dir, images) {
   return saved;
 }
 
+// ── IR4-AUTO：自動建單 ──
+// payload.auto = { source:'toast'|'uncaught', fingerprint, message }；同一工作區＋同指紋 60 秒內只算一筆（跨分頁）。
+// 去重表只放記憶體（fingerprint→{id,lastAt}）；server 重啟後清空，頂多多開一筆。
+const AUTO_SOURCES = ['toast', 'uncaught'];
+const AUTO_DEDUP_MS = 60 * 1000;
+const autoSeen = new Map();
+function autoKey(ws, fp) { return String(ws || '') + '|' + fp; }
+function normAuto(a, nowIso) {
+  if (!a || typeof a !== 'object') return null;
+  const fp = clipStr(a.fingerprint, 300).trim();
+  if (!fp) { const e = new Error('auto.fingerprint required'); e.status = 400; throw e; }
+  return { source: AUTO_SOURCES.includes(a.source) ? a.source : 'toast', fingerprint: fp, count: 1, firstAt: nowIso, lastAt: nowIso };
+}
+// 命中（同指紋、lastAt 在 60 秒內、仍未結案）就把那筆 count+1 並回 { id, count }；沒命中回 null。
+function dedupAuto(harnessHome, auto, ctx) {
+  const fp = auto && typeof auto === 'object' ? clipStr(auto.fingerprint, 300).trim() : '';
+  if (!fp) return null;
+  const key = autoKey(ctx && ctx.workspace, fp);
+  const hit = autoSeen.get(key);
+  if (!hit) return null;
+  const nowMs = Date.now();
+  if (nowMs - hit.lastAt > AUTO_DEDUP_MS) { autoSeen.delete(key); return null; }
+  const it = readIssue(harnessHome, hit.id);
+  if (!it || !it.auto || OPEN_STATUSES.indexOf(it.status) === -1) { autoSeen.delete(key); return null; }
+  it.auto.count = (Number(it.auto.count) || 1) + 1;
+  it.auto.lastAt = new Date(nowMs).toISOString();
+  writeIssueFile(harnessHome, hit.id, it);
+  syncIndex(harnessHome, it);
+  hit.lastAt = nowMs;
+  return { id: it.id, count: it.auto.count };
+}
+
 // payload: 前端送件內容；ctx: { workspace }（伺服器端判定，不信前端）
 function createIssue(harnessHome, payload, ctx) {
   const p = payload || {};
@@ -92,7 +124,8 @@ function createIssue(harnessHome, payload, ctx) {
   try {
     const now = new Date().toISOString();
     const events = Array.isArray(p.events) ? p.events : [];
-    const title = clipStr(String(p.title || description).replace(/\s+/g, ' ').trim(), 60);
+    const auto = normAuto(p.auto, now);   // IR4-AUTO：自動建單才有；手動單 auto===null、不寫此欄位
+    const title = clipStr((auto ? '［自動］' : '') + String(p.title || description).replace(/\s+/g, ' ').trim(), 60);
     const issue = {
       id, type, title, description: clipStr(description, 4000),
       status: '待處理',
@@ -110,9 +143,10 @@ function createIssue(harnessHome, payload, ctx) {
       files: [],
       linkedSessions: [],
       resolution: null,
-      history: [{ at: now, by: 'commander', from: null, to: '待處理', note: '建立' }],
+      history: [{ at: now, by: auto ? 'auto' : 'commander', from: null, to: '待處理', note: auto ? '自動建立' : '建立' }],
       links: { task: null, schedule: null },
     };
+    if (auto) issue.auto = auto;
     issue.files = saveImages(dir, p.images);
     fs.writeFileSync(path.join(dir, 'replay.json.gz'), zlib.gzipSync(Buffer.from(JSON.stringify(events), 'utf8')));
     let tl;
@@ -121,6 +155,7 @@ function createIssue(harnessHome, payload, ctx) {
     fs.writeFileSync(path.join(dir, 'timeline.md'), tl, 'utf8');
     fs.writeFileSync(path.join(dir, 'issue.json'), JSON.stringify(issue, null, 2), 'utf8');
     syncIndex(harnessHome, issue);   // 業務檔先寫成功，再更新目錄（不 await、不丟出）
+    if (auto) autoSeen.set(autoKey(issue.workspace, auto.fingerprint), { id, lastAt: Date.parse(now) });
     return issue;
   } catch (e) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e2) {}   // 失敗不留半成品
@@ -143,7 +178,9 @@ const ALL_STATUSES = ['待處理', '處理中', '已修正待驗證', '已結案
 
 // 清單 API 以前 map 出來的那些欄位（前端 portal/views/issues.js 只用這些）。
 function entryOf(i) {
-  return { id: i.id, type: i.type, title: i.title, status: i.status, workspace: i.workspace, route: i.route, view: i.view, version: i.version, createdAt: i.createdAt };
+  const e = { id: i.id, type: i.type, title: i.title, status: i.status, workspace: i.workspace, route: i.route, view: i.view, version: i.version, createdAt: i.createdAt };
+  if (i.auto) e.auto = { source: i.auto.source, count: i.auto.count };   // IR4-AUTO：清單要顯示「自動」小標與 ×N
+  return e;
 }
 const byIdDesc = (a, b) => b.id - a.id;
 
@@ -296,4 +333,4 @@ function updateIssueStatus(harnessHome, id, status, by, note) {
   return it;
 }
 
-module.exports = { MAX_BODY_BYTES, DEFAULT_BUFFER_MINUTES, OPEN_STATUSES, ALL_STATUSES, issuesDir, readConfig, createIssue, readIssue, listIssues, listIndexed, registerIndex, updateIssueStatus, readTimeline, countOpen, readReplayGz, resolveFile, linkSession };
+module.exports = { MAX_BODY_BYTES, DEFAULT_BUFFER_MINUTES, OPEN_STATUSES, ALL_STATUSES, issuesDir, readConfig, createIssue, dedupAuto, readIssue, listIssues, listIndexed, registerIndex, updateIssueStatus, readTimeline, countOpen, readReplayGz, resolveFile, linkSession };

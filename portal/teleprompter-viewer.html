@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提詞器</title>
+<!-- SPEC-barcode-teleprompter.md §4（BT2 / D10）：小型提詞視窗。獨立頁、不帶平台外框。
+     由提詞器 view 用 Document Picture-in-Picture（永遠置頂，iframe 內嵌本頁）或一般彈出視窗開啟。
+     網址參數：id（講稿）、workspace（工作區路徑，供 API 解析）、mode＝pip｜popup｜window（影響提示與記憶視窗大小的方式）、
+     layout＝popup｜full｜top｜bottom。資料一律從 /api/teleprompter/:id 現讀；主頁改了會用 BroadcastChannel 通知這裡重讀。 -->
+<style>
+:root{--bg:#000;--fg:#fff;--bar:#FFFFE0;--hit:#22d3ee}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font-family:"Microsoft JhengHei","Noto Sans TC","PingFang TC",system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+#top{flex:0 0 auto;display:flex;align-items:center;gap:12px;min-height:26px;padding:3px 12px;font-size:12px;line-height:1.3;color:color-mix(in srgb,var(--fg) 62%,var(--bg));border-bottom:1px solid color-mix(in srgb,var(--fg) 14%,var(--bg))}
+#top .ch{font-weight:700;color:color-mix(in srgb,var(--fg) 85%,var(--bg));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#top .sp{flex:1}
+#mic{flex:0 0 auto;display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:11px;border:1px solid color-mix(in srgb,var(--fg) 35%,var(--bg));background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+#mic.show{display:inline-flex}
+#mic[aria-pressed="true"]{border-color:var(--hit);color:var(--hit)}
+#mic .dot{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.5}
+#mic[aria-pressed="true"] .dot{opacity:1;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (max-width:380px){#mic .lb{display:none}}
+#top .keys{white-space:nowrap}
+@media (max-width:520px){#top .keys{display:none}}
+#note{flex:0 0 auto;display:none;align-items:center;gap:8px;padding:3px 12px;font-size:12px;background:#4a3b00;color:#ffe9a6}
+#note.on{display:flex}
+#vnote{flex:0 0 auto;display:none;align-items:center;gap:8px;padding:4px 12px;font-size:12px;line-height:1.4;background:#3b1d1d;color:#fecaca}
+#vnote.on{display:flex}
+#vnote.info{background:#1e293b;color:#e2e8f0}
+#vnote button{margin-left:auto;flex:0 0 auto;background:transparent;border:1px solid currentColor;color:inherit;border-radius:4px;padding:0 8px;height:20px;cursor:pointer;font-size:12px}
+#note button{margin-left:auto;background:transparent;border:1px solid #ffe9a6;color:#ffe9a6;border-radius:4px;padding:0 8px;height:20px;cursor:pointer;font-size:12px}
+#toast{position:fixed;right:10px;top:30px;z-index:5;background:#1e293b;color:#e2e8f0;border-radius:6px;padding:4px 10px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+#stage{flex:1 1 auto;position:relative;overflow:hidden;cursor:pointer;outline:none}
+#stack{position:absolute;left:0;right:0;top:0}
+.row{position:relative;padding:.06em var(--px,10%);padding-left:max(var(--px,10%),18px);padding-right:max(var(--px,10%),18px);overflow-wrap:anywhere;opacity:.42}
+.row.cur{opacity:1}
+.row.cur::before{content:"";position:absolute;left:max(calc(var(--px,10%) - 18px),4px);top:.14em;bottom:.14em;width:5px;border-radius:3px;background:var(--bar)}
+.vc.hit{color:var(--hit)}
+.vc.last{border-bottom:2px dashed color-mix(in srgb,var(--fg) 55%,var(--bg))}
+.vc.last.hit{border-bottom:2px solid var(--hit)}
+.row.ch{font-weight:700;opacity:.6;letter-spacing:.04em}
+.row.cue{font-style:italic;opacity:.7;color:color-mix(in srgb,var(--bar) 75%,var(--fg))}
+.row.cue::before{content:"☞ "}
+#prog{flex:0 0 3px;background:color-mix(in srgb,var(--fg) 14%,var(--bg))}
+#prog i{display:block;height:100%;width:0;background:var(--bar)}
+#msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:16px;font-size:16px;opacity:.8}
+#msg.on{display:flex}
+:focus-visible{outline:2px solid var(--bar);outline-offset:-2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="top"><span class="ch" id="chLabel">載入中…</span><span class="sp"></span><button type="button" id="mic" aria-pressed="false" title="語音跟讀（快捷鍵 M）"><span class="dot" aria-hidden="true"></span><span class="lb" id="micLb">語音跟讀</span></button><span class="keys" id="keys">↑↓／空白鍵 換行　PgUp／PgDn 換頁　[ ] 換章　M 語音　Esc 關閉</span></div>
+<div id="note" role="status"><span>此瀏覽器無法置頂，簡報全螢幕時提詞視窗可能被蓋住</span><button type="button" id="noteX" aria-label="關閉這則提示">知道了</button></div>
+<div id="vnote" role="status" aria-live="polite"><span id="vnoteT"></span><button type="button" id="vnoteBtn">重試</button></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="stage" tabindex="0" aria-label="提詞畫面"><div id="stack"></div><div id="msg"></div></div>
+<div id="prog"><i id="progBar"></i></div>
+<script>
+(function () {
+  'use strict';
+  var q = new URLSearchParams(location.search);
+  var ID = q.get('id') || '', WS = q.get('workspace') || '', MODE = q.get('mode') || 'window', LAYOUT = q.get('layout') || 'popup';
+  var host = (window.parent && window.parent !== window) ? window.parent : window;   // 子母畫面時，本頁在它的 iframe 裡
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $('stage'), stack = $('stack'), msg = $('msg');
+  var data = null, rows = [], cur = -1, eff = null, lastRender = { n: 0, vis: 0 };
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function url(path) { return path + (WS ? (path.indexOf('?') < 0 ? '?' : '&') + 'workspace=' + encodeURIComponent(WS) : ''); }
+
+  // ── 講稿解析：# 章節、-- 舞台指示（不唸）、其餘每行一句。目前行永遠是「一句」，不會停在章節或舞台指示上。
+  function parse(text) {
+    var out = [];
+    String(text || '').split(/\r\n|\r|\n/).forEach(function (raw) {
+      var t = raw.trim(); if (!t) return;
+      if (t.indexOf('--') === 0) out.push({ k: 'cue', t: t.replace(/^-+\s*/, '') });
+      else if (t.charAt(0) === '#') out.push({ k: 'ch', t: t.replace(/^#+\s*/, '') });
+      else out.push({ k: 'ln', t: t });
+    });
+    return out;
+  }
+  function nextLn(i, d) { for (var j = i + d; j >= 0 && j < rows.length; j += d) if (rows[j].k === 'ln') return j; return -1; }
+  function firstLn() { return nextLn(-1, 1); }
+  function lastLn() { return nextLn(rows.length, -1); }
+  function chapterOf(i) { var n = 0, name = ''; for (var j = 0; j <= i; j++) if (rows[j].k === 'ch') { n++; name = rows[j].t; } return { n: n, name: name }; }
+  function chapterTotal() { return rows.filter(function (r) { return r.k === 'ch'; }).length; }
+
+  function go(i, auto) { if (i < 0 || i >= rows.length || i === cur) return; cur = i; V.mask = null; syncFollower(!auto); render(); }
+  function step(d) { var j = nextLn(cur, d); if (j >= 0) go(j); }
+  function page(d) {
+    var n = Math.max(1, (lastRender.vis || 3) - (eff ? eff.overlapCount : 1)), j = cur;
+    for (var k = 0; k < n; k++) { var t = nextLn(j, d); if (t < 0) break; j = t; }
+    if (j !== cur) go(j);
+  }
+  function chapter(d) {   // 跳到上／下一章的第一句（章節標題之前若還有句子，視為「序章」，也算一個起點）
+    var starts = [], f0 = firstLn();
+    for (var j = 0; j < rows.length; j++) if (rows[j].k === 'ch') { var t = nextLn(j, 1); if (t >= 0 && starts.indexOf(t) < 0) starts.push(t); }
+    if (f0 >= 0 && starts.indexOf(f0) < 0) starts.unshift(f0);
+    starts.sort(function (x, y) { return x - y; });
+    var to = -1, i;
+    if (d > 0) { for (i = 0; i < starts.length; i++) if (starts[i] > cur) { to = starts[i]; break; } }
+    else { for (i = starts.length - 1; i >= 0; i--) if (starts[i] < cur) { to = starts[i]; break; } }
+    if (to >= 0) go(to);
+  }
+
+  // ── 排版：只顯示目前行前後共 3～5 行（進階模式最多 15 行）。目前行落在焦點線上；先試最多行數，放不下就減行，
+  //    減到 3 行仍放不下就縮小字級，直到放得下（或到最小字級）。
+  function rowHtml(i, cls, fs) {
+    var r = rows[i], size = r.k === 'ln' ? fs : fs * 0.6;
+    return '<div class="row ' + cls + '" data-i="' + i + '" style="font-size:' + size.toFixed(1) + 'px">' + (i === cur && r.k === 'ln' && V.on && V.follower ? voiceHtml(r.t) : esc(r.t)) + '</div>';
+  }
+  function layoutOnce(N, fs, fp) {
+    var before = Math.min(N - 1, Math.max(0, Math.round((N - 1) * fp)));
+    var a = Math.max(0, cur - before), b = Math.min(rows.length - 1, cur + (N - 1 - before)), html = '';
+    for (var i = a; i <= b; i++) html += rowHtml(i, i === cur ? 'cur ' + rows[i].k : rows[i].k, fs);
+    stack.innerHTML = html;
+    var el = stack.querySelector('.row.cur'), H = stage.clientHeight;
+    var top = fp * H - (el.offsetTop + el.offsetHeight / 2);
+    stack.style.top = top + 'px';
+    return { ok: top >= -1 && top + stack.offsetHeight <= H + 1, n: b - a + 1 };
+  }
+  function render() {
+    if (!eff) return;
+    var root = document.documentElement.style;
+    root.setProperty('--bg', eff.bg); root.setProperty('--fg', eff.textColor); root.setProperty('--bar', eff.barColor);
+    root.setProperty('--px', eff.paddingX + '%'); root.setProperty('--hit', isLight(eff.bg) ? '#0e7490' : '#22d3ee');
+    stage.style.lineHeight = String(eff.lineHeight);
+    if (cur < 0) { stack.innerHTML = ''; msg.className = 'on'; msg.textContent = '這份講稿沒有可唸的內容（只有章節或舞台指示）'; $('chLabel').textContent = data ? data.title : ''; return; }
+    msg.className = '';
+    var fp = eff.focusPosition / 100, maxN = LAYOUT === 'popup' ? 5 : 15, minFs = 12, base = eff.fontSize, res = null;
+    // 字級遲滯：遇到折行很長的句子會縮小，之後每換一行最多放大一階，避免字忽大忽小
+    var fs = lastRender.fs ? Math.min(base, lastRender.fs / 0.92) : base;
+    outer:
+    for (; fs >= minFs; fs = Math.max(minFs, fs * 0.92)) {
+      for (var N = maxN; N >= 3; N--) { res = layoutOnce(N, fs, fp); if (res.ok) break outer; }
+      if (fs === minFs) break;
+    }
+    if (!res) res = layoutOnce(3, minFs, fp);
+    var vis = 0; stack.querySelectorAll('.row.ln').forEach(function () { vis++; });
+    lastRender = { n: res ? res.n : 0, vis: vis, fs: fs };
+    var c = chapterOf(cur), tot = chapterTotal(), lines = rows.filter(function (r) { return r.k === 'ln'; }), pos = rows.slice(0, cur + 1).filter(function (r) { return r.k === 'ln'; }).length;
+    $('chLabel').textContent = (tot ? (c.n ? '第 ' + c.n + ' 章　' + c.name + '　' : '') + '共 ' + tot + ' 章　' : '') + pos + '／' + lines.length + ' 句';
+    $('progBar').style.width = (lines.length ? pos / lines.length * 100 : 0) + '%';
+    stage.setAttribute('data-shown', String(lastRender.n)); stage.setAttribute('data-fs', String(Math.round(fs)));
+  }
+
+  function toast(t) { var el = $('toast'); el.textContent = t; el.className = 'on'; clearTimeout(toast.h); toast.h = setTimeout(function () { el.className = ''; }, 2200); }
+
+
+  // ── 語音跟讀（BT3 / D5）──────────────────────────────────────────────────────
+  // 判定邏輯在 /views/teleprompter-voice.mjs（純函式，另有模擬測試）。辨識預設在本頁跑；子母畫面（iframe）若拿不到麥克風，
+  // 改請主頁代收，結果經 BroadcastChannel 傳回。手動翻頁與語音並存：手動換行後，之前聽到的內容丟掉，從新位置重新跟。
+  var V = { on: false, mod: null, follower: null, rec: null, mask: null, relay: false, userOff: false, state: '', session: 0, loading: false };
+  function isLight(c) { var m = /^#([0-9a-f]{6})$/i.exec(c || ''); if (!m) return false; var n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150; }
+  function curText() { return (cur >= 0 && rows[cur] && rows[cur].k === 'ln') ? rows[cur].t : ''; }
+  function syncFollower(skip) { if (V.follower) V.follower.setLine(curText(), { skip: !!skip }); }
+  function voiceHtml(text) {
+    var p = V.follower.line, idxOf = {}, last = p.map.length - 1, h = '';
+    p.map.forEach(function (o, n) { if (idxOf[o] === undefined) idxOf[o] = n; });
+    p.chars.forEach(function (ch, o) {
+      var n = idxOf[o];
+      if (n === undefined) { h += esc(ch); return; }
+      var hit = V.mask && V.mask[n], isLast = p.map[last] === o;
+      h += '<span class="vc' + (hit ? ' hit' : '') + (isLast ? ' last' : '') + '" data-n="' + n + '">' + esc(ch) + '</span>';
+    });
+    return h;
+  }
+  function paintVoice() {
+    if (!V.on || !V.follower) return;
+    var row = stack.querySelector('.row.cur'); if (!row) return;
+    row.querySelectorAll('.vc').forEach(function (el) { el.classList.toggle('hit', !!(V.mask && V.mask[+el.getAttribute('data-n')])); });
+  }
+  function vnote(text, info, retry) {
+    var el = $('vnote'); if (!text) { el.className = ''; return; }
+    $('vnoteT').textContent = text; $('vnoteBtn').style.display = retry ? '' : 'none'; el.className = 'on' + (info ? ' info' : '');
+  }
+  function micUi() {
+    var b = $('mic'), show = !!(eff && eff.voiceFollow);
+    b.className = show ? 'show' : '';
+    var live = V.on && (V.state === 'listening' || V.state === 'restarting');
+    b.setAttribute('aria-pressed', String(V.on && V.state === 'listening'));
+    $('micLb').textContent = !V.on ? '語音跟讀：關' : V.state === 'listening' ? '聆聽中' : V.state === 'restarting' ? '重新連線…' : '語音跟讀：啟動中';
+    b.title = (live ? '點一下暫停' : '點一下開始') + '語音跟讀（快捷鍵 M）';
+  }
+  function onVoiceState(st, detail) {
+    V.state = st;
+    if (st === 'listening') vnote('');
+    else if (st === 'unsupported') { V.on = false; vnote('此瀏覽器不支援語音辨識（請改用 Chrome 或 Edge）。仍可用鍵盤手動翻頁。', false, false); }
+    else if (st === 'denied') {
+      if (MODE === 'pip' && !V.relay) { startRelay(); return; }   // 子母畫面拿不到麥克風 → 請主頁代收
+      V.on = false; vnote('麥克風權限被拒絕，語音跟讀無法使用。請在網址列左側的鎖頭（或設定）圖示允許麥克風，再按「重試」。' + (V.relay ? '（主頁也沒有麥克風權限）' : ''), false, true);
+    }
+    else if (st === 'nomic') { V.on = false; vnote('找不到麥克風，請確認已接上並允許使用，再按「重試」。', false, true); }
+    else if (st === 'network') vnote(detail === 'too-many-restarts' ? '語音辨識一直連不上（瀏覽器的辨識需要網路）。請檢查連線後按「重試」。' : '語音辨識連線不穩（瀏覽器的辨識需要網路），正在自動重試…', detail !== 'too-many-restarts', detail === 'too-many-restarts');
+    else if (st === 'relay-gone') { V.on = false; V.relay = false; vnote('主頁沒有回應，無法代收語音（主頁需開著提詞器頁面）。請按「重試」改在本視窗收音。', false, true); }
+    micUi();
+  }
+  function handleSpeech(text) {
+    if (!V.on || !V.follower) return;
+    var r = V.follower.feed(text), guard = 0;
+    V.mask = r.mask;
+    while (r.advanced && guard++ < 6) {   // 一次認出好幾行（唸得比辨識回報快）就連換；最多 6 行，避免失控
+      var nx = nextLn(cur, 1);
+      if (nx < 0) { toast('已唸完最後一行'); break; }
+      go(nx, true);
+      r = V.follower.feed(text); V.mask = r.mask;
+    }
+    paintVoice();
+  }
+  function loadVoice() {
+    if (V.mod) return Promise.resolve(V.mod);
+    return import('/views/teleprompter-voice.mjs').then(function (m) { V.mod = m; return m; });
+  }
+  function startVoice(forceSelf) {
+    if (V.on || V.loading) return;
+    V.loading = true; V.userOff = false;
+    loadVoice().then(function (m) {
+      V.loading = false;
+      if (!m.speechSupported(window)) { onVoiceState('unsupported'); return; }
+      V.on = true; V.state = 'restarting'; V.follower = m.createFollower({ sensitivity: eff ? eff.voiceSensitivity : 0.8 }); V.mask = null;
+      syncFollower(true); render();
+      V.rec = m.createRecognizer({ lang: eff ? eff.voiceLang : 'zh-TW', win: window, onNewSession: function () { if (V.follower) V.follower.newSession(); }, onText: handleSpeech, onState: onVoiceState });
+      V.rec.start(); micUi();
+    }).catch(function () { V.loading = false; vnote('語音跟讀模組載入失敗，請重新整理後再試。', false, false); });
+  }
+  function stopVoice(quiet) {
+    if (V.rec) { V.rec.stop(); V.rec = null; }
+    if (V.relay) { post({ type: 'voice-relay-stop', workspace: WS }); V.relay = false; }
+    clearTimeout(startRelay.t);
+    V.on = false; V.mask = null; V.state = ''; if (!quiet) vnote('');
+    render(); micUi();
+  }
+  function toggleMic() {
+    if (!eff || !eff.voiceFollow) return;
+    if (V.on) { V.userOff = true; stopVoice(); toast('語音跟讀已暫停'); } else { vnote(''); startVoice(); }
+  }
+  // 主頁代收：子母畫面拿不到麥克風時用（主頁的提詞器頁面要開著）
+  function post(m) { if (chan) { try { chan.postMessage(m); } catch (e) {} } }
+  function startRelay() {
+    if (V.rec) { V.rec.stop(); V.rec = null; }
+    V.relay = true; V.state = 'restarting'; vnote('子母畫面拿不到麥克風，改由主頁代收語音（主頁要開著提詞器頁面）…', true, false); micUi();
+    post({ type: 'voice-relay-req', workspace: WS, id: ID, lang: eff ? eff.voiceLang : 'zh-TW' });
+    clearTimeout(startRelay.t);
+    startRelay.t = setTimeout(function () { if (V.relay && V.state !== 'listening') onVoiceState('relay-gone'); }, 6000);
+  }
+  function voiceSettingsChanged() {
+    if (!eff) return;
+    if (V.follower) V.follower.setSensitivity(eff.voiceSensitivity);
+    if (eff.voiceFollow && !V.on && !V.userOff && !V.loading) startVoice();
+    if (!eff.voiceFollow && V.on) stopVoice();
+    micUi();
+  }
+  $('mic').addEventListener('click', toggleMic);
+  $('vnoteBtn').addEventListener('click', function () { vnote(''); V.userOff = false; stopVoice(true); startVoice(); });
+  window.addEventListener('pagehide', function () { if (V.relay) post({ type: 'voice-relay-stop', workspace: WS }); if (V.rec) V.rec.stop(); });
+
+  // ── 資料 ───────────────────────────────────────────────────────────────────
+  function apply(d, keepText) {
+    var oldText = (cur >= 0 && rows[cur]) ? rows[cur].t : null;
+    data = d; eff = d.effective; rows = parse(d.text); lastRender.fs = 0;
+    var idx = -1;
+    if (keepText != null) { for (var i = 0; i < rows.length; i++) if (rows[i].k === 'ln' && rows[i].t === keepText) { idx = i; break; } }
+    if (idx < 0 && cur >= 0) { idx = Math.min(cur, rows.length - 1); if (rows[idx] && rows[idx].k !== 'ln') { var f = nextLn(idx, 1); idx = f >= 0 ? f : nextLn(idx, -1); } }
+    cur = idx >= 0 ? idx : firstLn();
+    document.title = '提詞器 — ' + d.title;
+    V.mask = null; syncFollower(true); voiceSettingsChanged();
+    render();
+    return oldText;
+  }
+  function load(first) {
+    if (!ID) { msg.className = 'on'; msg.textContent = '沒有指定講稿'; return Promise.resolve(); }
+    var keep = (!first && cur >= 0 && rows[cur]) ? rows[cur].t : null;
+    return fetch(url('/api/teleprompter/' + encodeURIComponent(ID)), { cache: 'no-store' }).then(function (r) {
+      if (r.status === 404) throw new Error('這份講稿已不存在（可能被刪除），請關閉後重新開啟');
+      if (!r.ok) throw new Error('讀取講稿失敗（' + r.status + '）');
+      return r.json();
+    }).then(function (d) { apply(d, keep); if (!first) toast('講稿或設定已更新'); })
+      .catch(function (e) { if (first || !data) { msg.className = 'on'; msg.textContent = e.message; } else toast('同步失敗：' + e.message + '（畫面可能是舊內容）'); });
+  }
+
+  // ── 同步：主頁存檔後廣播，這裡重讀 ──────────────────────────────────────────
+  var chan = null, syncT = null;
+  try {
+    chan = new BroadcastChannel('hana-teleprompter');
+    chan.onmessage = function (ev) {
+      var m = ev.data || {};
+      if (m.type === 'changed' && (!m.id || m.id === ID) && (!m.workspace || !WS || m.workspace === WS)) { clearTimeout(syncT); syncT = setTimeout(function () { load(false); }, 150); }
+      if (m.type === 'speech' && V.relay && (!m.workspace || !WS || m.workspace === WS)) {
+        if (V.state !== 'listening') { V.state = 'listening'; vnote(''); micUi(); }
+        if (m.session !== V.session) { V.session = m.session; if (V.follower) V.follower.newSession(); }
+        clearTimeout(startRelay.t); handleSpeech(m.text);
+      }
+      if (m.type === 'voice-state' && V.relay && (!m.workspace || !WS || m.workspace === WS)) {
+        clearTimeout(startRelay.t);
+        if (m.state === 'denied' || m.state === 'nomic' || m.state === 'unsupported') { onVoiceState(m.state); }
+        else if (m.state === 'gone') onVoiceState('relay-gone');
+        else onVoiceState(m.state, m.detail);
+      }
+      if (m.type === 'deleted' && m.id === ID) { data = null; rows = []; cur = -1; stack.innerHTML = ''; msg.className = 'on'; msg.textContent = '這份講稿已被刪除，請關閉此視窗'; }
+    };
+  } catch (e) { /* 舊瀏覽器沒有 BroadcastChannel：只能重開才會更新 */ }
+
+  // ── 記住視窗大小（與能記的位置）──────────────────────────────────────────────
+  var saveT = null;
+  function saveWindow() {
+    clearTimeout(saveT);
+    saveT = setTimeout(function () {
+      var w = { width: Math.round(host.outerWidth || window.innerWidth), height: Math.round(host.outerHeight || window.innerHeight) };
+      if (MODE !== 'pip') { w.left = Math.round(host.screenX); w.top = Math.round(host.screenY); }   // 子母畫面由瀏覽器決定位置，不記
+      if (w.width < 200 || w.height < 100) return;
+      fetch(url('/api/teleprompter-settings'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ window: w }) })
+        .then(function () { if (chan) chan.postMessage({ type: 'win', workspace: WS, window: w }); }).catch(function () {});
+    }, 700);
+  }
+  var firstResize = true;
+  function onResize() { lastRender.fs = 0; render(); if (LAYOUT !== 'popup') return; if (firstResize) { firstResize = false; return; } saveWindow(); }
+
+  // ── 操作 ───────────────────────────────────────────────────────────────────
+  function onKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var k = e.key, used = true;
+    if (k === 'ArrowDown' || k === 'ArrowRight' || k === ' ' || k === 'Spacebar' || k === 'Enter') step(1);
+    else if (k === 'ArrowUp' || k === 'ArrowLeft' || k === 'Backspace') step(-1);
+    else if (k === 'PageDown') page(1);
+    else if (k === 'PageUp') page(-1);
+    else if (k === ']') chapter(1);
+    else if (k === '[') chapter(-1);
+    else if (k === 'Home') { var f = firstLn(); if (f >= 0) go(f); }
+    else if (k === 'End') { var l = lastLn(); if (l >= 0) go(l); }
+    else if (k === 'm' || k === 'M') toggleMic();
+    else if (k === 'Escape') { try { host.close(); } catch (x) {} try { window.close(); } catch (y) {} }
+    else used = false;
+    if (used) e.preventDefault();
+  }
+  document.addEventListener('keydown', onKey);
+  if (host !== window) { try { host.document.addEventListener('keydown', onKey); } catch (e) {} }
+  var wheelAt = 0;
+  stage.addEventListener('wheel', function (e) { e.preventDefault(); var now = Date.now(); if (now - wheelAt < 90) return; wheelAt = now; step(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+  stage.addEventListener('click', function (e) { var r = stage.getBoundingClientRect(); if (e.clientY - r.top < r.height * 0.28) step(-1); else step(1); stage.focus(); });
+  window.addEventListener('resize', function () { requestAnimationFrame(onResize); });
+  $('noteX').addEventListener('click', function () { $('note').className = ''; render(); });
+
+  if (MODE === 'popup') $('note').className = 'on';
+  stage.focus();
+  load(true).then(function () { requestAnimationFrame(render); });
+})();
+</script>
+</body>
+</html>

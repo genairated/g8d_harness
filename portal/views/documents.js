@@ -32,6 +32,26 @@ const PANEL_HTML = `
               <i data-lucide="trash-2" class="h-4 w-4"></i>
             </button>
             <div class="relative">
+              <button id="doc-sort-btn">修改 ↓ ▾</button>
+              <div id="doc-sort-popover">
+                <div class="doc-filter-group">
+                  <div class="doc-filter-group-label">排序依據</div>
+                  <div class="doc-filter-chips">
+                    <button class="doc-sort-chip" data-group="by" data-value="name">檔名</button>
+                    <button class="doc-sort-chip" data-group="by" data-value="created">建立日期</button>
+                    <button class="doc-sort-chip" data-group="by" data-value="modified">最近修改日期</button>
+                  </div>
+                </div>
+                <div class="doc-filter-group">
+                  <div class="doc-filter-group-label">方向</div>
+                  <div class="doc-filter-chips">
+                    <button class="doc-sort-chip" data-group="dir" data-value="asc">升冪 ↑</button>
+                    <button class="doc-sort-chip" data-group="dir" data-value="desc">降冪 ↓</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="relative">
               <button id="doc-filter-btn">篩選 ▾</button>
               <div id="doc-filter-popover">
                 <div class="doc-filter-group">
@@ -141,6 +161,10 @@ function wireEvents() {
   $('#doc-search').addEventListener('input', () => { if (typeof window.filterDocList === 'function') window.filterDocList(); });
   $('#doc-recycle-toggle').addEventListener('click', () => { if (typeof window.toggleRecycleView === 'function') window.toggleRecycleView(); });
   $('#doc-filter-btn').addEventListener('click', (e) => { if (typeof window.toggleDocFilterPopover === 'function') window.toggleDocFilterPopover(e); });
+  $('#doc-sort-btn').addEventListener('click', (e) => { if (typeof window.toggleDocSortPopover === 'function') window.toggleDocSortPopover(e); });
+  container.querySelectorAll('.doc-sort-chip').forEach((chip) => {
+    chip.addEventListener('click', () => { if (typeof window.setDocSort === 'function') window.setDocSort(chip.dataset.group, chip.dataset.value); });
+  });
   container.querySelectorAll('.doc-filter-chip').forEach((chip) => {
     chip.addEventListener('click', () => { if (typeof window.toggleDocFilter === 'function') window.toggleDocFilter(chip); });
   });
@@ -182,8 +206,19 @@ export function unmount() {
 // SPEC-view-chat-context.md §3.1/CTX3: report the currently-open document to the avatar float-chat.
 // window.getActiveDocContext() (index.html, next to _docActiveId) bridges in the id/mdPath this
 // module can't see itself (classic <script> state, not visible to an ES module — see §V1 教訓).
+// CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——在文件清單中直接選中該文件（比對 md 路徑）。
+// 登錄表裡找不到（例如是 wiki 的一般檔案）→ 丟錯，由呼叫端決定退路。
+export async function openItem(key) {
+  const fp = String(key || '').replace(/^file:/, '');
+  if (!fp || typeof window.gotoDocByMdPath !== 'function') return false;
+  const ok = await window.gotoDocByMdPath(fp);
+  if (!ok) throw new Error('文件登錄表裡找不到這份文件');
+  return true;
+}
+
 export function getChatContext() {
   const r = (typeof window.getActiveDocContext === 'function') ? window.getActiveDocContext() : null;
   if (!r || !r.filePath) return null;
-  return { kind: 'file', key: 'file:' + r.filePath, label: r.label || r.filePath, payload: { filePath: r.filePath } };
+  // DOCSORT-5：viewNote＝目前排序方式（＋詳細資訊視窗開著時該文件的詳細資訊），server 的 file provider 會附進 prompt。
+  return { kind: 'file', key: 'file:' + r.filePath, label: r.label || r.filePath, payload: { filePath: r.filePath, viewNote: r.viewNote || '' } };
 }

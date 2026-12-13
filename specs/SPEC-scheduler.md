@@ -197,6 +197,10 @@
   1. 中止**不觸發 `chainNext`**（`onComplete` 在 aborted 分支直接 `return`，不落入下方 chain/deploy 判斷）。
   2. 中止**不觸發 `postRun.deploy`**（同上，早 return）。
   3. 中止**不計入連續失敗**：`recordRunOutcome` 的熔斷豁免清單（`limited-waiting`/`blocked`/`noop`）新增 `aborted`——人為叫停不代表排程本身壞掉，不該推高 `consecutiveFailures` 或誤觸自動停用。
+- **SCH-STOP 補強（2026-11-11，三條規則）**：
+  4. **jobId 必須進「執行中摘要」**：`scheduler.js` `_runEntry()` 帶 `jobId`（舊目錄檔沒有則為 `null`）。`getRunningRun()` 開機對帳後只讀記憶體摘要，漏欄位會讓 server 重啟後開跑的排程一律停不掉（`no-job`）。
+  5. **中止要收整棵程序樹**：`abortJob()` 在 Windows 先用 `taskkill /F /T /PID`（與 `killSpawnedChildren` 共用 `taskkillTrees()`）再補 `kill('SIGINT')`。因為 CLI 以 `shell:true` 經 cmd.exe 起，Node 在 Windows 的 `kill('SIGINT')` 等於強制結束單一 pid，只會死外層、孫程序變孤兒、之後 `/T` 就找不到；順序不可顛倒。非 Windows 維持 SIGINT。
+  6. **找不到程序時標孤兒中止**：jobId 查無 → 改用 `schedInfo.scheduleId/runId` 在 `jobs` 找；仍無 → 該 run 直接標 `aborted`（summary「找不到執行程序，已直接標記中止」），回 `200 {ok:true,orphan:true}`，不再回 409 `no-job` 卡住指揮官。
 - **UI**：`portal/views/schedule.js` 清單「執行中」徽章旁加 🛑 停止鈕，點擊先跳確認對話框（講清楚①叫停非還原②半套狀態③排程不會被停用），成功後沿用既有輪詢刷新；失敗把 `not-running`／`no-job`／`forbidden-workspace` 轉成可讀中文。
 
 ## 9.2 排程詳情的 prompt 呈現（SCH-MDP）
@@ -262,6 +266,7 @@
 | 2026-08-13 | v0.5 | 老闆 + Hana | 新增 §2.1.1 cron 欄位語法：拍板維持自解析、補齊範圍 `A-B` 與清單 `A,B,C`（含 `A-B/N`）到業界標準子集，解掉 §10 開放問題 1。實作待辦 `SCH-CRON`（worktable）。 |
 | 2026-08-13 | v0.6 | 老闆 + Hana | 新增 §6.1 NOTIFY-SUM：`success` 通知摘要可由排程自身 prompt 透過 `<notify-summary>` 標記自訂，取代固定文案「執行完成，產出已儲存。」；沿用 `<memory-candidate>`/`<run-outcome>` 同款附加-剝除 pattern，選填、不影響既有排程。實作已於 `portal/server.js` `fireScheduledJob`/`onComplete` 落地，待辦 `SCH-NOTIFY`（worktable，手動 schedule）。 |
 | 2026-09-09 | v0.7 | 老闆 + Hana | 新增 §9.1 SCHED-ABORT：執行中的排程可被中斷（🛑 停止鈕）。新增 `POST /api/schedules/:id/abort`（複用既有 `abortJob`）、Run 狀態機新增 `aborted` 終態、三條規則（不觸發 chainNext／不觸發 postRun.deploy／不計入連續失敗熔斷）。語意明講「叫停不是還原」。實作待辦 `SCH-STOP`（worktable，手動 schedule）。 |
+| 2026-11-11 | v0.8 | Hana | SCH-STOP 修正：§9.1 補三條規則（jobId 進執行中摘要、中止收整棵程序樹、找不到程序標孤兒中止）。 |
 | 2026-09-09 | v0.8 | 老闆 + Hana | 新增 §9.2 SCH-MDP：排程詳情頁與執行內容（唯讀）的 Prompt／回覆改預設 Markdown 渲染（沿用既有 `window.marked`，不新增套件），提供原始文字／Markdown 切換鈕；`DOMParser` 做最小消毒（移除 script/style、on\* 屬性、javascript: 連結）；新增 `.md-render` scoped CSS 支援深色模式。實作於 `portal/views/schedule.js`（手動 schedule）。 |
 | 2026-09-23 | v0.9 | 老闆 + Hana | §9.2 補 SRR：「執行內容（唯讀）」改以 AI 回覆為主體（容器放大到 `max-h-[60vh]`），Prompt 改預設收合的 `<details>`（不刪除，需要對照時展開）；只動 `schedOpenRun`，排程詳情頁的 prompt 卡片不動。實作於 `portal/views/schedule.js`（手動 schedule，**尚未 Deploy**）。 |
 | 2026-09-23 | v0.10 | 老闆 + Hana | 新增 §9.3 SLV：排程頁即時更新——SSE（`GET /api/schedules/stream`）＋「變更通知→前端重抓」，`SchedulerManager.setChangeListener` 接上 run 起訖/狀態變動、寫入型路由各自廣播一次；工作區以 query param 隔離；前端 debounce 300ms 重繪、不強制收合已展開的歷史區塊、不彈回頂端；SSE 連續失敗 3 次退回可見分頁 15 秒輪詢，並補「↻ 重新整理」手動按鈕。實作於 `portal/scheduler.js`／`portal/server.js`／`portal/views/schedule.js`（手動 schedule，**尚未 Deploy**）。 |

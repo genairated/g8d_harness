@@ -46,6 +46,13 @@ function browserOf(ua) {
   return [name, os].filter(Boolean).join(' · ') || ua.slice(0, 60);
 }
 function statusChip(s) { return '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ' + (STATUS_CLS[s] || STATUS_CLS['不處理']) + '">' + esc(s) + '</span>'; }
+// IR4-AUTO：自動建的單顯示「自動」小標；同一錯誤重複出現（count>1）再加「×N」
+function autoChip(a) {
+  if (!a) return '';
+  const n = Number(a.count) || 1;
+  return '<span class="iss-auto px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300">自動</span>'
+    + (n > 1 ? '<span class="iss-auto-count px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">×' + n + '</span>' : '');
+}
 function typeChip(t) {
   return '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ' + (t === 'feature' ? 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300') + '">' + typeLabel(t) + '</span>';
 }
@@ -112,7 +119,7 @@ function renderList() {
     const sel = i.id === state.selectedId;
     return '<button data-id="' + i.id + '" class="iss-row w-full text-left px-3 py-2.5 border-b border-slate-100 dark:border-slate-800/70 transition-colors '
       + (sel ? 'iss-selected bg-cyan-50 dark:bg-cyan-900/20 border-l-2 border-l-cyan-500' : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40') + '">'
-      + '<div class="flex items-center gap-1.5 mb-1"><span class="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400">#' + i.id + '</span>' + typeChip(i.type) + statusChip(i.status) + '</div>'
+      + '<div class="flex items-center gap-1.5 mb-1"><span class="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400">#' + i.id + '</span>' + typeChip(i.type) + statusChip(i.status) + autoChip(i.auto) + '</div>'
       + '<div class="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">' + esc(i.title) + '</div>'
       + '<div class="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 truncate">' + esc(i.view || i.route || '—') + ' · ' + esc(wsName(i.workspace)) + ' · ' + fmtTime(i.createdAt) + '</div>'
       + '</button>';
@@ -120,7 +127,7 @@ function renderList() {
   box.querySelectorAll('.iss-row').forEach(b => b.addEventListener('click', () => selectIssue(parseInt(b.getAttribute('data-id'), 10))));
 }
 
-function listSig(a) { return a.map(i => i.id + '|' + i.status + '|' + i.title).join('\n'); }
+function listSig(a) { return a.map(i => i.id + '|' + i.status + '|' + i.title + '|' + (i.auto ? i.auto.count : '')).join('\n'); }
 
 function flashRows(ids) {
   const box = container && container.querySelector('#iss-list'); if (!box) return;
@@ -269,6 +276,9 @@ function renderRight(loading) {
     + kv('平台版本', esc(it.version || '—'))
     + kv('瀏覽器', esc(browserOf(env.userAgent)) + (env.viewport ? '，視窗 ' + esc(env.viewport) : ''))
     + kv('建立時間', esc(fmtTime(it.createdAt)))
+    + (it.auto ? kv('來源', it.auto.source === 'uncaught' ? '畫面程式錯誤（自動建立）' : '操作失敗提示（自動建立）')
+      + kv('出現次數', esc(it.auto.count || 1) + ' 次')
+      + kv('第一次', esc(fmtTime(it.auto.firstAt))) + kv('最後一次', esc(fmtTime(it.auto.lastAt))) : '')
     + kv('重播紀錄', esc((it.replay && it.replay.events) || 0) + ' 筆事件'
       + (it.replay && it.replay.fromPageLoad ? '<span class="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 text-[10px]">紀錄自頁面載入起，可能不足 ' + esc((it.replay && it.replay.bufferMinutes) || '') + ' 分鐘</span>' : ''))
     + pickHtml;
@@ -310,7 +320,10 @@ function renderRight(loading) {
     ? '<div class="mt-2 text-[11px] text-amber-600 dark:text-amber-400">白板畫布不錄製，重播裡白板區會是空白；請看指認位置與貼圖。</div>' : '';
 
   box.innerHTML = '<div class="max-w-5xl mx-auto p-5">'
-    + '<div class="mb-4"><div class="flex items-center gap-2 mb-1.5"><span class="text-sm font-mono font-bold text-slate-500">#' + it.id + '</span>' + typeChip(it.type) + statusChip(it.status) + '</div>'
+    + '<div class="mb-4"><div class="flex items-center gap-2 mb-1.5"><span class="text-sm font-mono font-bold text-slate-500">#' + it.id + '</span>' + typeChip(it.type) + statusChip(it.status) + autoChip(it.auto)
+    + '<select id="iss-status-sel" class="ml-auto text-[12px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 px-2 py-1" title="改變這筆的狀態">'
+    + ALL_STATUSES.map(s => '<option value="' + esc(s) + '"' + (s === it.status ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select>'
+    + '<span id="iss-status-msg" class="text-[11px] text-slate-400"></span></div>'
     + '<h2 class="text-lg font-bold text-slate-900 dark:text-white break-words">' + esc(it.title) + '</h2>'
     + '<p class="mt-1.5 text-[13px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-words">' + esc(it.description) + '</p></div>'
     + card('操作重播', '<div id="iss-replay"><div class="text-xs text-slate-400">重播載入中…</div></div>' + wbHint)
@@ -323,7 +336,26 @@ function renderRight(loading) {
     + card('討論過的對話（' + sess.length + '）', sessHtml)
     + '</div>';
   box.querySelectorAll('.iss-sess').forEach(b => b.addEventListener('click', () => resumeSession(b.getAttribute('data-sid'))));
+  const sel = box.querySelector('#iss-status-sel');
+  if (sel) sel.addEventListener('change', () => changeStatus(it.id, sel.value, sel));
   if (typeof lucide !== 'undefined') { try { lucide.createIcons(); } catch (e) {} }
+}
+
+// 改狀態：打 POST /api/issues/:id/status，成功後重讀右欄與清單；失敗把下拉還原並顯示原因。
+async function changeStatus(id, status, sel) {
+  const msg = container && container.querySelector('#iss-status-msg');
+  const prev = state.detail && state.detail.status;
+  if (sel) sel.disabled = true;
+  if (msg) msg.textContent = '更新中…';
+  try {
+    const r = await fetch('/api/issues/' + id + '/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, by: 'commander' }) });
+    if (!r.ok) { let e = ''; try { e = (await r.json()).error; } catch (_) {} throw new Error(e || ('HTTP ' + r.status)); }
+    await loadList();
+    if (String(state.selectedId) === String(id)) await loadDetail(id);
+  } catch (e) {
+    if (sel) { sel.value = prev; sel.disabled = false; }
+    if (msg) { msg.textContent = '改狀態失敗：' + (e.message || e); msg.className = 'text-[11px] text-rose-500'; }
+  }
 }
 
 // 接回討論過的對話：沿用頭像浮動對話既有的開窗與續接（_openFloatChatWithContext + fcResume），不自造。
@@ -488,10 +520,22 @@ export function unmount() {
 }
 
 // SPEC-view-chat-context.md／IR2-5：兩層脈絡。payload 只帶識別（scope／issueId），內容由後端現讀。
+// CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——直接選中某一筆問題單。
+export async function openItem(key) {
+  const n = parseInt(String(key || '').replace(/^issue:/, ''), 10);
+  if (!container || !n) return false;
+  await selectIssue(n);
+  return true;
+}
+
 export function getChatContext() {
   if (state.selectedId) {
     const t = state.detail && state.detail.title;
-    return { kind: 'issue', key: 'issue:' + state.selectedId, label: '問題單 #' + state.selectedId + (t ? '：' + t : ''), payload: { scope: 'detail', issueId: state.selectedId } };
+    const a = state.detail && state.detail.id === state.selectedId ? state.detail.auto : null;   // IR4-AUTO：讓頭像知道這是自動建的（內容由後端現讀）
+    const payload = { scope: 'detail', issueId: state.selectedId };
+    if (a) payload.auto = { source: a.source, count: a.count || 1 };
+    return { kind: 'issue', key: 'issue:' + state.selectedId, label: '問題單 #' + state.selectedId + (a ? '（自動建立' + ((a.count || 1) > 1 ? '，×' + a.count : '') + '）' : '') + (t ? '：' + t : ''), payload };
   }
-  return { kind: 'issue', key: 'issue:list', label: '問題回報清單', payload: { scope: 'list' } };
+  const autoN = state.list.filter(i => i.auto).length;
+  return { kind: 'issue', key: 'issue:list', label: '問題回報清單' + (autoN ? '（含自動建立 ' + autoN + ' 筆）' : ''), payload: { scope: 'list', autoCount: autoN } };
 }

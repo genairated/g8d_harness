@@ -107,10 +107,10 @@
 
   function navigate(path, opts) {
     opts = opts || {};
-    if (location.pathname === path && !opts.force) return;
+    if (location.pathname === path && !opts.force) return Promise.resolve();
     if (opts.replace) history.replaceState({}, '', path);
     else history.pushState({}, '', path);
-    render(path);
+    return render(path);   // CTI-4：回傳 Promise，呼叫端（前往跳轉）可等檢視掛好再接著做
   }
 
   function restore() {
@@ -128,5 +128,12 @@
     catch (e) { console.error('[router] getChatContext error:', e); return null; }
   }
 
-  window.router = { navigate: navigate, restore: restore, render: render, getChatContext: getChatContext };
+  // CTI-4（SPEC-chat-topic-index.md §3.4）：請目前掛著的檢視「直接打開某一筆」。檢視有 export openItem(key) 才算支援；
+  // 回傳 true＝已精準打開、false＝這個檢視不支援（呼叫端要誠實跳到清單並告知）、丟錯＝找不到那一筆。
+  async function openItem(key) {
+    if (!currentModule || typeof currentModule.openItem !== 'function') return false;
+    return (await currentModule.openItem(key)) !== false;
+  }
+
+  window.router = { navigate: navigate, restore: restore, render: render, getChatContext: getChatContext, openItem: openItem };
 })();

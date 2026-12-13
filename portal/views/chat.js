@@ -40,6 +40,11 @@ function render() {
     + '<span class="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">歷史對話</span>'
     + '<button id="chat-new-btn" title="開啟新對話" class="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-850 text-cyan-600 dark:text-cyan-400"><i data-lucide="plus-circle" class="h-4 w-4"></i></button>'
     + '</div>'
+    // CTI-3（SPEC-chat-topic-index.md D2）：列表上方「一般對話／各處對話」切換，選擇記在 localStorage。
+    + '<div id="chat-list-mode" class="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex gap-1 flex-shrink-0">'
+    + '<button data-list-mode="general" class="flex-1 text-xs font-semibold px-2 py-1 rounded-lg">一般對話</button>'
+    + '<button data-list-mode="topic" title="在文件、排程、問題回報等各功能裡，透過頭像跟 Hana 聊過的對話" class="flex-1 text-xs font-semibold px-2 py-1 rounded-lg">各處對話</button>'
+    + '</div>'
     + '<div id="chat-history-list" class="flex-1 overflow-y-auto p-3 space-y-1.5"></div>'
     + '</div>'
     // Hidden avatar-mood state tracker (no visual — read/written by pollJob/finishReattached/
@@ -62,6 +67,8 @@ function render() {
     // TGC9-01 (SPEC-telegram.md §17.4): manual refresh — Telegram free-typing now writes into the
     // same chat_<sessionId>.json this tab reads (TGC8), but this tab won't notice on its own; the
     // commander explicitly asked for a manual pull, not auto-polling.
+    // CTI-3：「前往」預留位（實際跳轉由 CTI-4 接上；現在只在主題對話的頁籤出現、停用）。
+    + '<button id="chat-goto-btn" disabled class="hidden text-xs text-slate-400 transition-colors flex items-center space-x-1 mr-3 opacity-60 cursor-not-allowed"><i data-lucide="external-link" class="h-3.5 w-3.5"></i><span>前往</span></button>'
     + '<button id="chat-refresh-btn" title="重新讀取這本對話（例如剛用 Telegram 補講了幾句）" class="text-xs text-slate-400 hover:text-cyan-600 transition-colors flex items-center space-x-1 mr-3"><i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i><span>刷新對話</span></button>'
     + '<button id="chat-clear-btn" class="text-xs text-slate-400 hover:text-red-500 transition-colors flex items-center space-x-1"><i data-lucide="trash-2" class="h-3.5 w-3.5"></i><span>清除當前對話</span></button>'
     + '</div>'
@@ -115,6 +122,7 @@ function render() {
     + '</section>';
 
   container.querySelector('#chat-new-btn').addEventListener('click', () => window.startNewChat());
+  container.querySelectorAll('[data-list-mode]').forEach(b => b.addEventListener('click', () => window.setChatListMode(b.getAttribute('data-list-mode'))));
   container.querySelector('#chat-refresh-btn').addEventListener('click', () => window.refreshActiveChatTab());
   container.querySelector('#chat-clear-btn').addEventListener('click', () => window.clearCurrentChat());
   container.querySelector('#chat-model-select').addEventListener('change', (e) => window.onChatModelChange(e.target.value));

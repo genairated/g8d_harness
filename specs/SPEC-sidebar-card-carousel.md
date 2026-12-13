@@ -124,6 +124,7 @@ export function unmount() { /* 拆事件與計時器 */ }
 ```
 
 - `health: ok` → 每個 `windows[]` 一條細進度條；`usedRatio` ≥ 0.8 轉橘、≥ 0.95 轉紅。
+- 每條進度條下方一行灰字顯示該窗口的重置時間（`resetAt`），措辭與對話頁頂端「額度」面板一致（例：`11/13 18:00 重置（約 3 小時後）`）；沒有 `resetAt` 的窗口不顯示這行（2026-11-13 指揮官要求）。
 - `health: unsupported` / `missing` → 灰字一句人話（例：Gemini 官方不提供剩餘配額），**不畫進度條**。
 - `health: broken` → 紅字 `message` 原文。
 - `⟳` 手動刷新鈕 → `?force=1`，刷新所有用量卡（一次查、多張卡共用結果）。

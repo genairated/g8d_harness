@@ -123,3 +123,24 @@ meta: { interrupted: true, reason: 'limit'|'timeout'|'aborted'|'error', partial:
 4. **續跑的「半成品」要存多完整**：完整原始串流（可能很長、含雜訊）還是先做輕度清理？權衡「忠實 vs context 膨脹」。
 5. **誰來實作**：A/B/C 全是 portal/server 改動（沒碰 Start_Harness）。要 Hana 做（我 review 三個重點：偵測誤判、限流狀態持久化、中斷保存）還是我直接做？
 6. **v1 範圍**：是否同意 v1 = A + B + C1~C4（手動續跑）；自動排程/心跳留 Phase 2？
+
+---
+
+## Part D — Claude 回覆收齊整輪文字（CRC-FIX，2026-11-10）
+
+**問題**：Claude CLI 的指令超過約 2 分鐘會被自動丟到背景，背景跑完 CLI 會再喚醒模型補一句。平台原本用 `--output-format json`，只取 `result`＝整輪最後一則訊息，於是前面真正的答案被「背景搜尋跑完，沒新資訊」蓋掉（客戶專案 2026-11-09 兩次實例）。與「對話轉背景（`/api/chat/delegate`）」無關。
+
+**做法**：三個 Claude CLI 呼叫點（`chatViaClaude`、Telegram `_tgSpawnClaude`、一次性摘要 `_spawnCliPrintOnce`）改用 `--output-format stream-json --verbose`（逐行事件）。仍只有一支共用解析函式 `usageTracker.parseClaudeCliOutput`（UA-1 紅線不變）：
+- 先照舊試「單一 JSON」→ 與以前完全相同；不是單一 JSON 才走串流路徑。
+- 串流路徑：依序收齊主對話所有 `assistant` 的 `text` 區塊，段落間空一行；不收思考、工具呼叫、工具結果、子代理訊息。後一則若以前一則全文開頭（重述＋補充），只留較完整者。用量／費用取最後的 `result` 事件。
+- 任何一步偏離預期（解不出事件、沒有可顯示文字）→ 退回純文字，絕不回空白。
+- 中斷續跑（Part C）：`checkpointChatSession` 改吃 `extractClaudePartialText(stdout)`（目前為止的主對話文字），不再把原始 JSON 行當預覽——比以前（單一 JSON 在結束前什麼都沒有）更能保存半成品。
+- 限額偵測（Part A/B）：改掃「解析後的回覆文字＋stderr」，不掃原始串流（串流含工具結果，可能引用到「usage limit」字樣而誤判）。
+
+**副作用（等待背景指令才結束）**：`claude --help` 查無正式記載可關閉／調整「自動轉背景」門檻的旗標，故**不套用**、列為待指揮官決定。
+
+**自測**：`.worktable/artifacts/chat-reply-capture/parser-test.js`（20 案）。真實輸出結構以 `real*.jsonl` 實錄核對。
+
+| 日期 | 變更 |
+|---|---|
+| 2026-11-10 | Part D：stream-json 收齊整輪文字；檢查點與限額偵測配合調整（已改、待 Deploy）|

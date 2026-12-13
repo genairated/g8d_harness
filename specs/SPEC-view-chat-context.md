@@ -210,6 +210,8 @@ const CHAT_CONTEXT_PROVIDERS = {
 
 **(5) 送出時一併帶 sessionId。** 主題對話續接後 `floatChat.sessionId` 有值，`sendFloatChat()` 既有邏輯已會帶上，但需確認 `context` 與 `sessionId` 同時送出時後端不會誤判為新 session（`saveChatSession` 以 `sessionId` 為準）。
 
+> **後續**：「各處對話」總覽、前往跳轉與頭像／AI 對話頁跨處同步，見 `SPEC-chat-topic-index.md`（CTI）。
+
 ### 7.4 明確不做
 
 - **不回填舊資料**（見 §7.5）。

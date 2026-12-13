@@ -70,7 +70,16 @@ function parseClaudeCliOutput(raw, cleanFn) {
   try {
     obj = JSON.parse(trimmed);
   } catch (e) {
-    return textFallback(); // 不是合法 JSON（CLI 崩在輸出 JSON 之前、混了其它文字…）→ 退回純文字
+    // 不是「單一」JSON：可能是 `--output-format stream-json`（一行一個事件，CRC-FIX）。
+    // 能解出事件就走串流路徑；解不出任何事件 → 退回純文字（CLI 崩在輸出 JSON 之前、混了其它文字…）。
+    const streamed = parseClaudeStream(trimmed);
+    if (streamed) return streamed;
+    return textFallback();
+  }
+  if (obj && typeof obj === 'object' && !Array.isArray(obj) && typeof obj.type === 'string' && obj.type !== 'result' && obj.message) {
+    // 只有一行事件（例如串流中途被砍）：同樣交給串流路徑
+    const streamed = parseClaudeStream(trimmed);
+    if (streamed) return streamed;
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return textFallback();
   if (typeof obj.result !== 'string' || !obj.result) return textFallback(); // 缺少預期欄位 → 整段退回
@@ -91,6 +100,91 @@ function parseClaudeCliOutput(raw, cleanFn) {
   const cacheCreate = Number.isFinite(cacheCreateRaw) ? cacheCreateRaw : 0;
   const usage = { input, output, cacheRead, cacheCreate, total: input + output + cacheRead + cacheCreate };
   return { text: obj.result, usage, costUsd, source: 'claude --output-format json' };
+}
+
+// CRC-FIX：`--output-format stream-json --verbose` 的逐行事件解析（仍屬同一支 parseClaudeCliOutput 的一部分）。
+// 為什麼要有：json 格式的 `result` 只是「整輪最後一則 assistant 訊息」。CLI 把長指令（>~2 分鐘）自動轉背景
+// 後，背景跑完會再喚醒模型補一句（如「背景搜尋跑完，沒新資訊」），那句就蓋掉前面真正的答案。
+// 串流格式裡每則 assistant 訊息都是獨立事件，把「主對話」所有 text 區塊依序收齊、段落間空一行。
+// 只收 type:'assistant' 且非子代理（parent_tool_use_id 為空）的 text 區塊；思考／工具呼叫／工具結果一律不收。
+// 用量與費用取最後一個 type:'result' 事件。
+// 回傳 null＝一個合法事件都沒解到（呼叫端退回純文字）。
+function scanClaudeStream(raw) {
+  const texts = [];
+  const afterTool = [];   // RLANG-4：與 texts 平行；true＝這段文字之後、下一段文字之前有主對話的工具呼叫
+  let resultObj = null;
+  let events = 0;
+  const lines = String(raw || '').split(/\r?\n/);
+  for (const line of lines) {
+    const s = line.trim();
+    if (!s || s[0] !== '{') continue;
+    let ev;
+    try { ev = JSON.parse(s); } catch (e) { continue; } // 最後一行可能被截斷、或夾雜非 JSON 雜訊
+    if (!ev || typeof ev !== 'object' || typeof ev.type !== 'string') continue;
+    events++;
+    if (ev.type === 'result') { resultObj = ev; continue; }
+    if (ev.type !== 'assistant' || ev.parent_tool_use_id) continue;
+    const content = ev.message && ev.message.content;
+    if (!Array.isArray(content)) continue;
+    for (const b of content) {
+      if (b && b.type === 'tool_use' && texts.length) afterTool[texts.length - 1] = true;
+      if (b && b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        const t = b.text.trim();
+        // 後一則若以前一則全文開頭（模型把先前答案重述一遍再補充），只留較完整的後者，避免畫面重複。
+        if (texts.length && t.startsWith(texts[texts.length - 1])) texts[texts.length - 1] = t;
+        else { texts.push(t); afterTool[texts.length - 1] = false; }
+      }
+    }
+  }
+  return events ? { texts, afterTool, resultObj } : null;
+}
+
+// RLANG-4：把「工具呼叫前的短旁白」從整輪文字中分出來，最終回覆只放正式答案。
+// 真實 stream-json（real2/real3.jsonl）顯示：背景指令情境裡「真正的答案」同樣是『文字後面緊接工具呼叫』，
+// 與旁白在結構上一模一樣，無法單靠結構區分；因此用保守規則，寧可留在答案、不可吃掉答案（CRC-FIX 優先）：
+//   只有當「最後一段文字」夠實質（≥ NARRATION_FINAL_MIN 字，代表它才是正式報告、不是背景喚醒的一句話）時，
+//   前面「後面緊接工具呼叫、單一段落、≤ NARRATION_MAX 字」的文字才視為旁白，移到 progress。
+// 旁白不會遺失：仍回傳在 progress 陣列，由呼叫端另存。
+const NARRATION_MAX = 200;
+const NARRATION_FINAL_MIN = 60;
+function splitProgressNarration(texts, afterTool) {
+  const n = texts.length;
+  if (n < 2 || texts[n - 1].length < NARRATION_FINAL_MIN) return { answer: texts.slice(), progress: [] };
+  const answer = [], progress = [];
+  texts.forEach((t, i) => {
+    const narration = i < n - 1 && afterTool[i] && t.length <= NARRATION_MAX && !/\n\s*\n/.test(t);
+    (narration ? progress : answer).push(t);
+  });
+  return { answer, progress };
+}
+
+function parseClaudeStream(raw) {
+  const scanned = scanClaudeStream(raw);
+  if (!scanned) return null;
+  const { texts, afterTool, resultObj } = scanned;
+  const resultText = resultObj && typeof resultObj.result === 'string' ? resultObj.result.trim() : '';
+  // result 那句若已是最後一段 assistant 文字就不重複；若不在（極少見）則補在最後，確保不漏。
+  if (resultText && texts[texts.length - 1] !== resultText) { texts.push(resultText); afterTool.push(false); }
+  const { answer, progress } = splitProgressNarration(texts, afterTool);
+  const text = answer.join('\n\n');
+  if (!text) return null; // 沒有任何可顯示文字 → 讓呼叫端退回純文字，絕不回空白
+  const costUsd = resultObj && typeof resultObj.total_cost_usd === 'number' ? resultObj.total_cost_usd : null;
+  const u = resultObj && resultObj.usage;
+  const input = u && typeof u === 'object' ? Number(u.input_tokens) : NaN;
+  const output = u && typeof u === 'object' ? Number(u.output_tokens) : NaN;
+  if (!Number.isFinite(input) || !Number.isFinite(output)) return { text, progress, usage: null, costUsd, source: 'unavailable' };
+  const cr = Number(u.cache_read_input_tokens);
+  const cc = Number(u.cache_creation_input_tokens);
+  const cacheRead = Number.isFinite(cr) ? cr : 0;
+  const cacheCreate = Number.isFinite(cc) ? cc : 0;
+  return { text, progress, usage: { input, output, cacheRead, cacheCreate, total: input + output + cacheRead + cacheCreate }, costUsd, source: 'claude --output-format stream-json' };
+}
+
+// 給中斷續跑（checkpointChatSession）用：從「還在長的」串流輸出取出目前為止的主對話文字。
+// 取不到（還沒有任何 assistant 文字）回空字串，呼叫端不要拿原始 JSON 行去當預覽。
+function extractClaudePartialText(raw) {
+  const scanned = scanClaudeStream(raw);
+  return scanned ? scanned.texts.join('\n\n') : '';
 }
 
 // ---------------------------------------------------------------------------
@@ -693,6 +787,8 @@ module.exports = {
   mapProviderId,
   listUsageWorkspaces,
   parseClaudeCliOutput,
+  splitProgressNarration,
+  extractClaudePartialText,
   codexApproxUsage,
   geminiUnavailableUsage,
   recordUsageEvent,

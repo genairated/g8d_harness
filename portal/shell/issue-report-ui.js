@@ -210,6 +210,7 @@
         bufferMinutes: s.bufferMinutes, fromPageLoad: !!s.fromPageLoad,
         images: o.images || [],
       };
+      if (o.auto) { body.auto = o.auto; if (o.title) body.title = o.title; }   // IR4-AUTO：自動回報沿用同一套送件格式
       return fetch('/api/issues', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -236,6 +237,6 @@
     if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyR') { e.preventDefault(); open(); }
   });
 
-  window.IssueReportUI = { open: open, close: close, mountButton: mountButton, _submit: submit };
+  window.IssueReportUI = { open: open, close: close, mountButton: mountButton, collectContext: collectContext, _submit: submit };
   try { mountButton(); } catch (e) { console.warn('[issue-report-ui] 掛載入口失敗：', e && e.message); }
 })();

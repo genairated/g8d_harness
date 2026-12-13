@@ -173,6 +173,7 @@ async function loadAll() {
     state.components = [];
     state.tokens = {};
   }
+  if (!container) return;   // 請求期間已切頁
   state.loading = false;
   render();
 }
@@ -3218,6 +3219,7 @@ function switchMode(mode) {
 }
 
 function render() {
+  if (!container) return;   // 已卸載（切頁後才回來的資料）：不更新不存在的畫面
   const tabs = ''
     + '<div class="flex items-center gap-1 px-3 pt-2 border-b border-slate-200 dark:border-slate-700/60 bg-white/70 dark:bg-slate-900/50">'
     + '  <button id="uid-tab-library" class="px-3 py-1.5 rounded-t-lg text-xs font-semibold ' + (state.mode === 'library' ? 'bg-slate-50 dark:bg-slate-900 text-cyan-600 dark:text-cyan-400' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300') + '">元件庫</button>'

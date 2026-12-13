@@ -138,6 +138,18 @@ function put(dir, id, extra = {}) {
     assert.deepStrictEqual(fs.readdirSync(dir).filter(x => x.includes('.tmp-')), []);
   });
 
+  await t('原子寫入：前兩次 rename 被鎖（EPERM／EBUSY）、第三次成功 → 最終成功且不留暫存', () => {
+    const { dir } = mkWs();
+    const f = path.join(dir, 'chat_retry.json');
+    ci.writeFileAtomicSync(f, '{"a":1}');
+    const orig = fs.renameSync; let n = 0;
+    fs.renameSync = (a, b) => { n++; if (n <= 2) { const e = new Error('locked'); e.code = n === 1 ? 'EPERM' : 'EBUSY'; throw e; } return orig(a, b); };
+    try { ci.writeFileAtomicSync(f, '{"a":9}'); } finally { fs.renameSync = orig; }
+    assert.strictEqual(n, 3);
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), '{"a":9}');
+    assert.deepStrictEqual(fs.readdirSync(dir).filter(x => x.includes('.tmp-')), []);
+  });
+
   await t('非標準位置的資料夾：不走目錄，直接掃（fallback）', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatidx-odd-'));
     put(dir, 'q');

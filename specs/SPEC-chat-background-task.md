@@ -110,6 +110,25 @@
 - **已知、刻意不修的既有缺口**：Telegram `/schedules`（`_cmdSchedules`）與 `/status`（排程計數）目前**沒有**套用任何 chatTask／chat-origin 過濾，是查證時發現的既有缺口（早於本次任務，§CBG 落地時就沒補），本次任務範圍是「排程任務頁面」而非 Telegram 介面，故**刻意不修**，留待日後若指揮官認為 Telegram 也要一致再開新任務。`portal/views/schedule.js` 只消費 `GET /api/schedules`，本次未改它也自動吃到新過濾邏輯。
 - **自測**：鏡射測試（`.worktable/artifacts/cbgv/mirror-test.js`，純 Node、直接 `require scheduler.js` 的真實 `createSchedule()`，temp harnessHome）11 項斷言全過，涵蓋本節列出的全部判準組合。`node --check` 過 `portal/server.js` 與 `portal/scheduler.js`。**未驗證**：真實瀏覽器點擊／真實 HTTP 端到端（環境無瀏覽器工具、本次也未起第二顆 server）、Telegram 既有缺口的實際使用者影響。
 
+### 3.7 工作區由 sessionId 判定＋不存在即拒（2026-11-23，自癒修正，指揮官拍板）
+
+**根因**：轉背景時平台要 AI 自己把工作區路徑（如 `D:\…\客戶專案`）塞進 curl＋JSON，兩道跳脫常把反斜線吃掉（`D:Projects客戶專案`）。平台照單全收、回成功 → 任務掛到幽靈工作區，使用者看不到也不報錯。**查證時另發現**：這類幽靈路徑在 Windows 會被當成「磁碟機相對路徑」解析到 server 當前目錄底下（例如 `D:\SideProject\g8d_harness\Projects客戶專案`），而平台過去收到它時已**自動替它建出 `.harness` 骨架**——所以這些幽靈資料夾「真的存在」，光用 `fs.existsSync` 擋不住。
+
+**決策**：
+
+1. **sessionId 為準**：`POST /api/chat/delegate`、`POST /api/schedules`（帶 `origin:{kind:'chat',sessionId}`）、`POST /api/schedules/:id/run`（帶 chat origin）一律先用 sessionId 反查——在已註冊工作區（`loadRegistry().projects`）＋ `HARNESS_HOME` 的 `.harness/runtime/chat_history/` 找 `chat_<sid>.json` 或 `context_<sid>.md`，找到就以那個工作區覆蓋請求帶的 `X-Workspace`／`workspace`（同 sessionId 多處都有時，以請求本來指的那個優先）。找不到才退回原本行為。sessionId 只接受 `[A-Za-z0-9_.-]`、不含 `..`（防路徑穿越）。
+2. **不可用即拒**：最後決定的工作區必須是「可用的工作區資料夾」＝是資料夾，且（已註冊／`HARNESS_HOME`／`WORKSPACE_ROOT`，**或**裡面除了 `.harness` 之外還有東西）。否則回 **400＋中文錯誤（含收到的原文與解析後路徑）**，不建立、不觸發。沒帶任何工作區的舊流程 → `WORKSPACE_ROOT`，照舊放行；`workspace:null`（harness home）的排程照舊可觸發。
+3. **`/run` 的覆寫範圍**：只在「排程工作區已不可用（幽靈）」或「排程非 cron（對話衍生的一次性）」時才用 sessionId 查到的工作區改寫 `schedule.workspace`；**指揮官的 cron 排程工作區若可用就不動**。既有 chat origin 的 `origin.workspace` 若指向別處、且 sessionId 相同，一併修正（`deliverChatTaskResult` 靠它找對話檔回寫）。觸發前若排程工作區仍不可用 → 400、不觸發。
+4. **斜線統一**：存入 schedule 前一律 `path.resolve()`（雙斜線、正反斜線混用收斂）。`buildChatPrompt()` 注入的「轉背景三條路」提示改成正斜線範例（`wctx.root.replace(/\\/g,'/')`），並註明「delegate 不必再帶工作區，平台會依 sessionId 自動判定」。
+
+**實作**：`portal/server.js` 緊接 `resolveWorkspace()` 之後新增共用 helper：`requestedWorkspaceRaw(req)`（取請求原文，只供錯誤訊息如實回報）、`findWorkspaceBySessionId(sid, preferRoot)`、`isUsableWorkspaceDir(root)`、`resolveTaskWorkspace(requested, sessionId)`；三條路由改呼叫它們，未散落 inline。`portal/scheduler.js` 未改。
+
+**自測**：`_tmp/wsfix/mirror-test.js`（不起 server；從 `server.js` 原文抽出 helper 與三條路由程式碼，配真的 `scheduler.js`＋暫存 HARNESS_HOME，`_fireSchedule` 換成記錄器）20 項全過，含：正常 session、反斜線被吃掉的標頭被 sessionId 修正、只有 `context_` 檔也找得到、找不到 session＋幽靈路徑 → 400 且無排程、只有 `.harness` 骨架的未註冊資料夾 → 400、未註冊但有真內容的資料夾 → 放行、無標頭舊流程不變、斜線混用正規化、幽靈排程直接觸發 → 400、帶 sessionId 觸發 → 修正後觸發、cron 排程不被改寫、null workspace 照舊、不存在排程仍 404。`node --check portal/server.js` 過。**未驗證**：真實 HTTP／真 server 端到端（依安全冒煙鐵則未起第二顆 server）。
+
+**已知、刻意不處理**：
+- 正式資料裡已有 **8 筆**排程掛在幽靈工作區（`D:Projects客戶專案`×3、`D:SideProjectg8d_harness`×2、`D:\SideProject\g8d_harness\Projects客戶專案`×2、錯字 `D:\Projects\\嵧虹`×1），以及三個只含 `.harness` 的幽靈資料夾（`D:\SideProject\g8d_harness\Projects客戶專案`、`D:\SideProject\g8d_harness\SideProjectg8d_harness`、`D:\SideProjectg8d_harness`），裡面有遺失的對話紀錄／用量／UI 流程資料。資料修復與刪除屬破壞性操作，留待指揮官決定。上線後這 8 筆若不帶 sessionId 手動觸發會被 400 擋下（這是預期行為）。
+- 「平台收到任意路徑就自動建 `.harness` 骨架」本身未修（範圍外）；本次以「不可用即拒」在建立／觸發這兩個入口攔下。
+
 ## 4. 明確不做
 
 - 不設併發上限、不做排隊機制（D2）。
@@ -164,3 +183,4 @@
 - v0.3（2026-10-01）§CBGU 前端實作完成（CBGU-1~5）：SSE 接收＋退回輪詢、分頁/歷史清單執行中筆數徽章、對話內狀態小卡＋單筆中止、歷史訊息還原 per-message trace。細節見 §9。`node --check` 過、鏡射自測過，**尚未部署**。
 - v0.4（2026-10-01）§CBGO 實作完成（CBGO-1~7，§3.6 追加設計）：補上「對話中另外建排程再手動觸發」這條路的來源對話標記——`buildChatPrompt()` 注入 `origin` 照抄指示、`POST /api/schedules`／`POST /api/schedules/:id/run` 接受並持久化/補寫 chat origin（schedule 維持不設 `chatTask`，仍留在排程清單）、`deliverChatTaskResult` 判準改為「有 chat origin」、`GET /api/runs` 放寬 `fromChat` 判定並回填 origin（查證後確認的真缺口，不放寬會被既有前端濾掉）。`portal/index.html` 完全未改。細節見 §3.6.1。`node --check` 過、`.worktable/artifacts/cbgo/mirror-test.js` 20 項鏡射自測過，**尚未部署**。
 - v0.5（2026-10-01）§CBGV 實作完成（CBGV-1~7，推翻 §3.6 修法第 1 點）：指揮官當面拍板「對話衍生的一次性排程一律別出現在排程清單」，不再分走哪條路——新增共用 helper `isChatOnlySchedule()`（`portal/server.js`），凡非 cron 且帶 `chatTask:true` 或帶 chat `origin` 的排程一律濾掉，cron 排程永遠留著；`portal/scheduler.js` 的 `createSchedule()` 加一道防線，cron 排程即使誤傳 `chatTask:true` 也強制降為 `false`。`buildChatPrompt()` 注入指示改寫成三條路版本。查證確認回寫／SSE／徽章／`GET /api/runs` 的 `fromChat` 判準全部看 `origin` 不看清單過濾，未受影響、未改動。細節見 §3.6.2。`node --check` 過 `server.js`／`scheduler.js`，`.worktable/artifacts/cbgv/mirror-test.js` 11 項鏡射自測過，**尚未部署**。
+- v0.6（2026-11-23）§3.7 自癒修正：對話衍生任務的工作區改由 sessionId 反查決定、不可用的工作區（含平台自建骨架的幽靈資料夾）當場 400、存入前 `path.resolve()` 正規化、注入提示改正斜線並註明 delegate 免帶工作區。`node --check` 過、`_tmp/wsfix/mirror-test.js` 20 項鏡射自測過，**尚未部署**（由指揮官挑時間 Deploy）。

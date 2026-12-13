@@ -377,6 +377,15 @@ export function unmount() {
 // SPEC-view-chat-context.md §3.1/CTX3: report the currently-open meeting to the avatar float-chat.
 // window.getActiveMeetingContext() (index.html, next to mtgCurrentId) bridges in the id/title this
 // module can't see itself (classic <script> state, not visible to an ES module — see §V1 教訓).
+// CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——直接打開某一場會議。
+export async function openItem(key) {
+  const id = String(key || '').replace(/^meeting:/, '');
+  if (!id || typeof window.gotoMeetingById !== 'function') return false;
+  const ok = await window.gotoMeetingById(id);
+  if (!ok) throw new Error('找不到這場會議');
+  return true;
+}
+
 export function getChatContext() {
   const r = (typeof window.getActiveMeetingContext === 'function') ? window.getActiveMeetingContext() : null;
   if (!r || !r.meetingId) return null;

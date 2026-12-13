@@ -57,6 +57,12 @@ def pptx_import(pptx_path, doc_dir, source_rel=''):
                 is_picture = True
             except AttributeError:
                 pass
+            except ValueError as e:
+                # Picture shape with linked (not embedded) or missing image — skip it,
+                # don't let one picture abort the whole import.
+                print('WARN: picture shape %d has no embedded image: %s' % (shape.shape_id, e),
+                      file=sys.stderr)
+                continue
 
             if is_picture:
                 try:

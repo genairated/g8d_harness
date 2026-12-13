@@ -678,7 +678,18 @@ async function schedOpenDetail(id) {
   _schedCurrentDetailId = id; // H3: remember for transcript-clear action
   container.querySelector('#sched-list-view').classList.add('hidden');
   container.querySelector('#sched-detail-view').classList.remove('hidden');
-  const s = await (await fetch(`/api/schedules/${id}`)).json();
+  let s;
+  try {
+    const r = await fetch(`/api/schedules/${id}`);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    s = await r.json();
+  } catch (e) {
+    // 多半是伺服器重啟瞬間讀取失敗：給友善提示並退回清單，不拋出未處理的拒絕（warning 等級＝預期內提示，不進自動回報）
+    container.querySelector('#sched-detail-view').classList.add('hidden');
+    container.querySelector('#sched-list-view').classList.remove('hidden');
+    window.showToast && window.showToast('連線暫時中斷，請稍後再試', 'warning');
+    return;
+  }
   container.querySelector('#sched-detail-name').textContent = s.name;
   const badge = container.querySelector('#sched-detail-status-badge');
   if (s.lastRunStatus) {
@@ -720,7 +731,7 @@ async function schedOpenDetail(id) {
       runsEl.querySelectorAll('[data-act="open-run"]').forEach(el => el.addEventListener('click', () => schedOpenRun(el.getAttribute('data-sched-id'), el.getAttribute('data-run-id'))));
     }
   } catch (e) {
-    runsEl.innerHTML = `<div class="text-red-500 text-sm">載入失敗：${e.message}</div>`;
+    runsEl.innerHTML = `<div class="text-red-500 text-sm">載入失敗：${e.name === 'TypeError' ? '連線暫時中斷，請稍後再試' : e.message}</div>`;
   }
 }
 
@@ -1480,7 +1491,7 @@ async function schedAbortNow(id) {
     if (!res.ok || data.ok === false) {
       const msg = {
         'not-running': '這條排程目前沒有正在執行的任務，可能剛好已經跑完了。',
-        'no-job': '找不到對應的執行程序（可能已經自行結束），無法中止。',
+        'no-job': '找不到對應的執行程序，系統已改為直接標記中止；若畫面仍顯示執行中，請重新整理後再試一次。',
         'forbidden-workspace': '這條排程不屬於目前的工作區，不能在這裡中止它。',
       }[data.error] || ('中止失敗：' + (data.error || res.status));
       window.showToast ? window.showToast(msg, 'error') : alert(msg);
@@ -1903,6 +1914,16 @@ export function unmount() {
 // whole workspace's list; a detail page open → just that one schedule. _schedCurrentDetailId isn't
 // reset by schedBackToList() (H3 only tracks "which schedule was last opened", not "am I still
 // there"), so detail-vs-list is read from the DOM (#sched-detail-view visibility), not that flag alone.
+// CTI-4（SPEC-chat-topic-index.md §3.4）：「各處對話」前往跳轉——直接打開某一筆排程的詳情頁。
+export async function openItem(key) {
+  const id = String(key || '').replace(/^schedule:/, '');
+  if (!container || !id || id === 'list') return false;
+  const r = await fetch('/api/schedules/' + encodeURIComponent(id));
+  if (!r.ok) throw new Error('找不到這筆排程');
+  await schedOpenDetail(id);
+  return true;
+}
+
 export function getChatContext() {
   if (!container) return null;
   const detailView = container.querySelector('#sched-detail-view');

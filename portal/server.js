@@ -18,6 +18,9 @@ const deployNext = require('./deploy-next'); // SCHED-DEPLOY-NEXT (SPEC-schedule
 const pmStore = require('./pm');
 const { buildPmWorkbook } = require('./pm-export');
 const whiteboardsStore = require('./whiteboards');
+const teleprompterImport = require('./teleprompter-import');   // BT4: 簡報講稿匯入提詞器
+const teleprompterStore = require('./teleprompter');   // BT2: SPEC-barcode-teleprompter.md §4 — 提詞器（每工作區一個目錄）
+const barcodesStore = require('./barcodes');   // BT1: SPEC-barcode-teleprompter.md §3 — 條碼產生器（每工作區一個目錄）
 const audioTopics = require('./audio-topics');
 const uidesignStore = require('./uidesign');
 const modelQuota = require('./model-quota');
@@ -28,6 +31,8 @@ const chatIndex = require('./chat-index'); // §IDX-CHAT — SPEC-list-index.md 
 chatIndex.register();
 const meetingsIndex = require('./meetings-index'); // IDX-MTG: SPEC-list-index.md 9.8
 meetingsIndex.register();
+teleprompterStore.registerIndexKind();   // BT2: 講稿目錄的重建／核對／狀態
+barcodesStore.registerIndexKind();   // BT1: 條碼集目錄的重建／核對／狀態
 whiteboardsStore.registerIndexKind(); // IDX-WB: SPEC-list-index.md 9.12 — 白板目錄的重建／核對／狀態
 uidesignStore.registerIndexKind(); // IDX-UID: SPEC-list-index.md 9.13 — 元件／畫面／範本／演示四份目錄的重建／核對／狀態
 docRegistry.registerIndexKind(); // IDX-DOC: SPEC-list-index.md 9.9 — 文件管理目錄的重建／核對／狀態
@@ -194,6 +199,71 @@ function resolveWorkspace(req) {
     knowledgeDir,
     commandsDir
   };
+}
+
+// §3.7（SPEC-chat-background-task.md）：對話衍生任務的工作區「由 sessionId 判定＋不存在即拒」。
+// 根因：AI 把 `D:\…\客戶專案` 這種路徑塞進 curl＋JSON，兩道跳脫常把反斜線吃掉，平台收到不存在的路徑
+// 卻照單全收 → 任務掛到幽靈工作區、使用者看不到也不報錯。sessionId 是平台自己發的確定值，能反查到
+// 它住在哪個工作區的 chat_history 就以那裡為準；查不到才用請求帶的，且資料夾不存在就當場拒絕。
+// 請求裡「原文」帶的工作區（標頭／?workspace=），只用來在錯誤訊息裡如實回報收到什麼。
+function requestedWorkspaceRaw(req) {
+  let h = req.headers['x-workspace'];
+  if (h) { try { h = decodeURIComponent(h); } catch (e) {} return String(h); }
+  try { const q = url.parse(req.url || '', true).query; if (q && q.workspace) return String(q.workspace); } catch (e) {}
+  return null;
+}
+// sessionId → 它所在的工作區根目錄（已註冊工作區＋HARNESS_HOME 中找 chat_<sid>.json／context_<sid>.md）。
+// preferRoot 先查：同一 sessionId 若碰巧多處都有，以請求本來指的那個為準。找不到回 null。
+function findWorkspaceBySessionId(sessionId, preferRoot) {
+  const sid = String(sessionId || '').trim();
+  if (!sid || !/^[A-Za-z0-9_.-]{1,200}$/.test(sid) || sid.includes('..')) return null;  // 防路徑穿越
+  const cands = [];
+  if (preferRoot) cands.push(preferRoot);
+  try { for (const p of (loadRegistry().projects || [])) if (p && p.root) cands.push(p.root); } catch (e) {}
+  cands.push(HARNESS_HOME);
+  const seen = new Set();
+  for (const c of cands) {
+    let root;
+    try { root = path.resolve(String(c)); } catch (e) { continue; }
+    const key = root.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const dir = path.join(root, '.harness', 'runtime', 'chat_history');   // 同 resolveWorkspace().chatHistoryDir
+    if (fs.existsSync(path.join(dir, `chat_${sid}.json`)) || fs.existsSync(path.join(dir, `context_${sid}.md`))) return root;
+  }
+  return null;
+}
+// 「可用的工作區資料夾」：是資料夾，且（已註冊／HARNESS_HOME／WORKSPACE_ROOT，或裡面除了 `.harness`
+// 之外還有東西）。光 existsSync 不夠——平台過去收到幽靈路徑時會自動替它建 `.harness` 骨架，於是
+// `D:\SideProject\g8d_harness\Projects客戶專案` 這種資料夾真的「存在」（2026-11-23 查證）。
+function isUsableWorkspaceDir(root) {
+  try {
+    const r = path.resolve(String(root));
+    if (!fs.existsSync(r) || !fs.statSync(r).isDirectory()) return false;
+    const key = r.toLowerCase();
+    const known = [HARNESS_HOME, WORKSPACE_ROOT];
+    try { for (const p of (loadRegistry().projects || [])) if (p && p.root) known.push(p.root); } catch (e) {}
+    if (known.some(k => { try { return path.resolve(String(k)).toLowerCase() === key; } catch (e) { return false; } })) return true;
+    return fs.readdirSync(r).some(n => n !== '.harness');
+  } catch (e) { return false; }
+}
+// 決定對話衍生任務的工作區：sessionId 查得到 → 用查到的（覆蓋請求帶的）；查不到 → 請求帶的
+// （沒帶 → WORKSPACE_ROOT，舊流程不變）。一律 path.resolve() 正規化；資料夾不存在 → ok:false＋中文錯誤。
+function resolveTaskWorkspace(requested, sessionId) {
+  const raw = (requested === undefined || requested === null || requested === '') ? null : String(requested);
+  let reqRoot = null;
+  try { reqRoot = path.resolve(raw || WORKSPACE_ROOT); } catch (e) {}
+  const found = sessionId ? findWorkspaceBySessionId(sessionId, reqRoot) : null;
+  if (found) return { ok: true, root: found, source: 'session' };
+  if (!reqRoot || !isUsableWorkspaceDir(reqRoot)) {
+    return {
+      ok: false,
+      error: '找不到工作區資料夾：收到「' + raw + '」（解析後為 ' + reqRoot + '）。'
+        + '可能是路徑裡的反斜線在傳遞時被吃掉了；請改用正斜線（例如 D:/SideProject/xxx），'
+        + '或帶上正確的 sessionId 讓平台自動判定。本次未建立／未觸發任何排程。',
+    };
+  }
+  return { ok: true, root: reqRoot, source: 'request' };
 }
 
 // Decks live under <workspace>/presentations/. A deck authored inside a client workspace stays in
@@ -1171,6 +1241,10 @@ apiRouter.post('/api/issues', (req, res) => {
     try {
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       const wctx = resolveWorkspace(req);
+      if (data && data.auto) {   // IR4-AUTO：跨分頁 60 秒去重，命中就只累加次數、不新建
+        const dup = issuesStore.dedupAuto(HARNESS_HOME, data.auto, { workspace: wctx.root });
+        if (dup) return send(200, { id: dup.id, deduped: true, count: dup.count });
+      }
       const issue = issuesStore.createIssue(HARNESS_HOME, data, { workspace: wctx.root });
       send(201, { id: issue.id, status: issue.status, workspace: issue.workspace });
     } catch (e) {
@@ -1234,6 +1308,20 @@ apiRouter.post('/api/issues/:id/sessions', (req, res, ctx) => {
       const linked = issuesStore.linkSession(HARNESS_HOME, ctx.params.id, d.sessionId, d.label);
       if (!linked) return send(404, { error: 'not found' });
       send(200, { linkedSessions: linked });
+    } catch (e) { send(e.status || 400, { error: e.message }); }
+  });
+});
+// POST /api/issues/:id/status { status, note?, by? } — 改狀態（走 updateIssueStatus：寫狀態紀錄、同步清單目錄、結案自動歸檔）
+apiRouter.post('/api/issues/:id/status', (req, res, ctx) => {
+  let body = '';
+  req.on('data', c => { body += c; if (body.length > 10000) req.destroy(); });
+  req.on('end', () => {
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    try {
+      const d = JSON.parse(body || '{}');
+      const it = issuesStore.updateIssueStatus(HARNESS_HOME, ctx.params.id, d.status, d.by || 'commander', d.note);
+      if (!it) return send(404, { error: 'not found' });
+      send(200, { id: it.id, status: it.status, history: it.history });
     } catch (e) { send(e.status || 400, { error: e.message }); }
   });
 });
@@ -1483,6 +1571,123 @@ apiRouter.delete('/api/whiteboards/:id', async (req, res, ctx) => {
   await whiteboardsStore.deleteBoard(wctx.root, ctx.params.id);
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true }));
+});
+
+// Barcode sets (SPEC-barcode-teleprompter.md §3) — per-workspace tree under <ws>/.harness/barcodes/.
+function barcodeJson(res, code, obj, extra) {
+  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json' }, extra || {}));
+  res.end(JSON.stringify(obj));
+}
+function barcodeBody(req, res, fn) {
+  let body = '';
+  req.on('data', c => { body += c; });
+  req.on('end', async () => {
+    try { await fn(body ? JSON.parse(body) : {}); }
+    catch (e) { barcodeJson(res, e.status || 400, { error: e.message }); }
+  });
+}
+// GET /api/barcodes — 清單（只有標題與時間等目錄欄位）
+apiRouter.get('/api/barcodes', async (req, res) => {
+  const wctx = resolveWorkspace(req);
+  try {
+    const r = await barcodesStore.listSets(wctx.root);
+    barcodeJson(res, 200, r.items, r.fallback ? { 'X-Index-Fallback': '1' } : null);
+  } catch (e) { barcodeJson(res, 500, { error: e.message }); }
+});
+// POST /api/barcodes — 新增。body {title?, format?, layout?, items?}
+apiRouter.post('/api/barcodes', (req, res) => {
+  const wctx = resolveWorkspace(req);
+  barcodeBody(req, res, async (data) => barcodeJson(res, 201, await barcodesStore.createSet(wctx.root, data)));
+});
+// GET /api/barcodes/:id — 整份條碼集（含值清單）
+apiRouter.get('/api/barcodes/:id', async (req, res, ctx) => {
+  const wctx = resolveWorkspace(req);
+  const s = await barcodesStore.readSet(wctx.root, ctx.params.id);
+  if (!s) return barcodeJson(res, 404, { error: 'not found' });
+  barcodeJson(res, 200, s);
+});
+// PUT /api/barcodes/:id — 部分更新。body {title?, format?, layout?, items?}
+apiRouter.put('/api/barcodes/:id', (req, res, ctx) => {
+  const wctx = resolveWorkspace(req);
+  barcodeBody(req, res, async (patch) => {
+    const s = await barcodesStore.updateSet(wctx.root, ctx.params.id, patch);
+    if (!s) return barcodeJson(res, 404, { error: 'not found' });
+    barcodeJson(res, 200, s);
+  });
+});
+// DELETE /api/barcodes/:id — 永久刪除（前端要先二次確認）
+apiRouter.delete('/api/barcodes/:id', async (req, res, ctx) => {
+  const wctx = resolveWorkspace(req);
+  try {
+    const ok = await barcodesStore.deleteSet(wctx.root, ctx.params.id);
+    barcodeJson(res, ok ? 200 : 404, { ok });
+  } catch (e) { barcodeJson(res, e.status || 500, { error: e.message }); }
+});
+
+// Teleprompter（提詞器，SPEC-barcode-teleprompter.md §4）— per-workspace tree under <ws>/.harness/teleprompter/.
+// GET 單筆時多帶 effective（講稿實際生效的顯示設定＝預設←工作區預設←講稿覆寫）與 windowPref（上次提詞視窗大小位置）。
+// 工作區預設設定走獨立路徑 /api/teleprompter-settings（避免和 :id 衝突）。
+apiRouter.get('/api/teleprompter', async (req, res) => {
+  const wctx = resolveWorkspace(req);
+  try {
+    const r = await teleprompterStore.listScripts(wctx.root);
+    barcodeJson(res, 200, r.items, r.fallback ? { 'X-Index-Fallback': '1' } : null);
+  } catch (e) { barcodeJson(res, 500, { error: e.message }); }
+});
+apiRouter.post('/api/teleprompter', (req, res) => {
+  const wctx = resolveWorkspace(req);
+  barcodeBody(req, res, async (data) => barcodeJson(res, 201, await teleprompterStore.createScript(wctx.root, data)));
+});
+apiRouter.get('/api/teleprompter-settings', async (req, res) => {
+  const wctx = resolveWorkspace(req);
+  try { barcodeJson(res, 200, await teleprompterStore.readSettings(wctx.root)); }
+  catch (e) { barcodeJson(res, 500, { error: e.message }); }
+});
+apiRouter.put('/api/teleprompter-settings', (req, res) => {
+  const wctx = resolveWorkspace(req);
+  barcodeBody(req, res, async (patch) => barcodeJson(res, 200, await teleprompterStore.updateSettings(wctx.root, patch)));
+});
+apiRouter.get('/api/teleprompter/:id', async (req, res, ctx) => {
+  const wctx = resolveWorkspace(req);
+  const s = await teleprompterStore.readScript(wctx.root, ctx.params.id);
+  if (!s) return barcodeJson(res, 404, { error: 'not found' });
+  const ws = await teleprompterStore.readSettings(wctx.root);
+  barcodeJson(res, 200, Object.assign({}, s, { effective: teleprompterStore.effectiveOf(s, ws), windowPref: ws.window }));
+});
+apiRouter.put('/api/teleprompter/:id', (req, res, ctx) => {
+  const wctx = resolveWorkspace(req);
+  barcodeBody(req, res, async (patch) => {
+    const s = await teleprompterStore.updateScript(wctx.root, ctx.params.id, patch);
+    if (!s) return barcodeJson(res, 404, { error: 'not found' });
+    barcodeJson(res, 200, s);
+  });
+});
+apiRouter.delete('/api/teleprompter/:id', async (req, res, ctx) => {
+  const wctx = resolveWorkspace(req);
+  try {
+    const ok = await teleprompterStore.deleteScript(wctx.root, ctx.params.id);
+    barcodeJson(res, ok ? 200 : 404, { ok });
+  } catch (e) { barcodeJson(res, e.status || 500, { error: e.message }); }
+});
+
+// BT4（SPEC-barcode-teleprompter.md §12）：從簡報匯入講稿——一頁一章。只讀當前工作區內的 .html，越界一律 403。
+// GET  /api/teleprompter-import/decks          列出可匯入的簡報 [{path,name,slides,withTranscript,mtime}]
+// POST /api/teleprompter-import {path,title?}  讀 deck 的 data-transcript → 建新講稿（回 201＋{script,slides,chapters,noNarration}）
+apiRouter.get('/api/teleprompter-import/decks', async (req, res) => {
+  const wctx = resolveWorkspace(req);
+  try { barcodeJson(res, 200, await teleprompterImport.listDecks(wctx.root)); }
+  catch (e) { barcodeJson(res, e.status || 500, { error: e.message }); }
+});
+apiRouter.post('/api/teleprompter-import', (req, res) => {
+  const wctx = resolveWorkspace(req);
+  barcodeBody(req, res, async (data) => {
+    const html = await teleprompterImport.readDeck(wctx.root, data && data.path);
+    const r = teleprompterImport.deckToScript(html);
+    if (!r.slides) return barcodeJson(res, 422, { error: '這個檔案裡找不到投影片（需要 <section class="slide">）' });
+    const base = path.basename(String(data.path)).replace(/\.html?$/i, '');
+    const s = await teleprompterStore.createScript(wctx.root, { title: String(data.title || '').trim() || base, text: r.text });
+    barcodeJson(res, 201, { script: s, slides: r.slides, chapters: r.chapters, noNarration: r.noNarration, truncated: s.text.length < r.text.length });
+  });
 });
 
 // POST /api/whiteboards/:id/elements — SPEC-whiteboard.md §8 (WB4/WB-15): Hana 也能畫。
@@ -2368,7 +2573,6 @@ apiRouter.post('/api/ui/flows/:id/export', (req, res, ctx) => {
 // trigger、enabled:false，觸發後不再自動續排）並立刻 triggerNow；結果跑完後由 fireScheduledJob 的
 // onComplete（chatTask 分支）自動附加回這個 sessionId 的對話（見 appendMessageToChatSession）。
 apiRouter.post('/api/chat/delegate', (req, res, ctx) => {
-  const wctx = resolveWorkspace(req);
   let body = '';
   req.on('data', c => { body += c; });
   req.on('end', () => {
@@ -2381,6 +2585,14 @@ apiRouter.post('/api/chat/delegate', (req, res, ctx) => {
         res.end(JSON.stringify({ error: 'sessionId 與 prompt 皆為必填' }));
         return;
       }
+      // §3.7：工作區以 sessionId 反查為準（不再信任 AI 自己塞的路徑）；查不到才用請求帶的，不存在即拒。
+      const wsPick = resolveTaskWorkspace(data.workspace || requestedWorkspaceRaw(req) || resolveWorkspace(req).root, sessionId);
+      if (!wsPick.ok) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: wsPick.error }));
+        return;
+      }
+      const wctx = { root: wsPick.root };
       const model = data.model || 'claude::sonnet';
       const name = '對話背景任務：' + prompt.slice(0, 40).replace(/\n/g, ' ');
       const s = schedulerManager.createSchedule({
@@ -2666,6 +2878,7 @@ ${stylesTag}
     });
   })();
 </script>
+<script src="/shell/issue-auto-report.js"></script>
 <script type="module">
   import('/views/x/${encodeURIComponent(plugin.name)}.js?workspace=${wsEnc}').then(function (mod) {
     if (mod && typeof mod.mount === 'function') {
@@ -2747,6 +2960,15 @@ ${stylesTag}
     }
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache, must-revalidate' });
     res.end(fs.readFileSync(full));
+    return;
+  }
+
+  // BT2 (D10)：小型提詞視窗頁（Document Picture-in-Picture／彈出視窗共用）。獨立頁、不帶平台外框，不注入任何東西。
+  if (pathname === '/teleprompter-viewer.html') {
+    const vf = path.join(__dirname, 'teleprompter-viewer.html');
+    if (!fs.existsSync(vf)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, must-revalidate' });
+    res.end(fs.readFileSync(vf));
     return;
   }
 
@@ -3684,11 +3906,12 @@ ${stylesTag}
   if (pathname === '/api/chat/history' && req.method === 'GET') {
     try {
       const wctx = resolveWorkspace(req);
+      const wantTopic = parsedUrl.query.scope === 'topic';   // CTI-2：只有明確帶 scope=topic 才回主題對話，預設行為不變
       // IDX-CHAT：讀工作區的對話目錄（chat.json），不再逐檔打開；目錄不可用時非同步掃資料夾保底。
       chatIndex.listAll(wctx.chatHistoryDir).then(r => {
         if (r.fallback) res.setHeader('X-Index-Fallback', '1');
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(chatIndex.toHistoryList(r.items)));
+        res.end(JSON.stringify(wantTopic ? chatIndex.toTopicList(r.items, makeTopicExistsFn(wctx)) : chatIndex.toHistoryList(r.items)));
       }).catch(err => {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
@@ -4966,15 +5189,26 @@ ${stylesTag}
           res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: POSTRUN_CONFLICT_MSG })); return;
         }
         // Tag the schedule with the active workspace (from X-Workspace) so it stays isolated to it.
-        if (!data.workspace) { try { data.workspace = resolveWorkspace(req).root; } catch (e) {} }
+        // （保留原文，§3.7 的 resolveTaskWorkspace 才能在錯誤訊息裡如實回報收到什麼；正規化在下面做。）
+        if (!data.workspace) { try { data.workspace = requestedWorkspaceRaw(req) || resolveWorkspace(req).root; } catch (e) {} }
         // CBGO-2 (SPEC-chat-background-task.md §3.6): accept an optional chat origin so a schedule
         // built IN a conversation (not via /api/chat/delegate) still knows which session to report
         // back to. chatTask is deliberately left untouched here — this schedule still shows up in
         // the schedule list (決策①), only §CBG's chatTask:true ones are filtered out there.
         // Validate the shape ourselves; anything that isn't a well-formed chat origin is silently
         // dropped — must never block creation (指揮官可能漏帶，或帶的是別種 origin).
-        if (data.origin && typeof data.origin === 'object' && data.origin.kind === 'chat' && data.origin.sessionId) {
-          data.origin = { kind: 'chat', sessionId: String(data.origin.sessionId), workspace: data.origin.workspace || data.workspace || null };
+        const chatOrigin = !!(data.origin && typeof data.origin === 'object' && data.origin.kind === 'chat' && data.origin.sessionId);
+        // §3.7：帶 chat origin → sessionId 反查到的工作區覆蓋 data.workspace；一律 path.resolve() 正規化；
+        // 最後決定的工作區資料夾不存在 → 400，不建立排程（不再「成功」掛到幽靈工作區）。
+        const wsPick = resolveTaskWorkspace(data.workspace, chatOrigin ? data.origin.sessionId : null);
+        if (!wsPick.ok) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: wsPick.error })); return; }
+        data.workspace = wsPick.root;
+        if (chatOrigin) {
+          let ow = wsPick.root;   // 查到 session → 就是它；查不到 → origin 自帶的若真存在才沿用
+          if (wsPick.source !== 'session' && data.origin.workspace) {
+            try { const r = path.resolve(String(data.origin.workspace)); if (isUsableWorkspaceDir(r)) ow = r; } catch (e) {}
+          }
+          data.origin = { kind: 'chat', sessionId: String(data.origin.sessionId), workspace: ow };
         } else {
           delete data.origin;
         }
@@ -5012,10 +5246,40 @@ ${stylesTag}
       // schedule.origin, not run.origin), so existing Telegram manual-trigger behavior is untouched.
       if (origin && origin.kind === 'chat' && origin.sessionId) {
         const sBefore = schedulerManager.getSchedule(schedRunMatch[1]);
-        if (sBefore && !(sBefore.origin && sBefore.origin.kind === 'chat' && sBefore.origin.sessionId)) {
-          schedulerManager.updateSchedule(schedRunMatch[1], {
-            origin: { kind: 'chat', sessionId: String(origin.sessionId), workspace: origin.workspace || sBefore.workspace || null },
-          });
+        if (sBefore) {
+          // §3.7：sessionId 反查工作區。只在「排程本身工作區已不存在（幽靈）」或「它是對話衍生的一次性
+          // 排程」時才改寫 schedule.workspace——指揮官的週期排程（cron）工作區若存在就不動。
+          const found = findWorkspaceBySessionId(origin.sessionId, sBefore.workspace || null);
+          const curWs = sBefore.workspace ? path.resolve(String(sBefore.workspace)) : null;
+          const curOk = curWs ? isUsableWorkspaceDir(curWs) : true;
+          const chatOnlyish = !(sBefore.trigger && sBefore.trigger.type === 'cron');
+          const patch = {};
+          if (found && (!curOk || chatOnlyish) && (!curWs || curWs.toLowerCase() !== found.toLowerCase())) patch.workspace = found;
+          else if (curWs && curWs !== sBefore.workspace) patch.workspace = curWs;   // 斜線正規化
+          if (!(sBefore.origin && sBefore.origin.kind === 'chat' && sBefore.origin.sessionId)) {
+            let ow = found || patch.workspace || curWs || null;
+            if (!found && origin.workspace) {
+              try { const r = path.resolve(String(origin.workspace)); if (isUsableWorkspaceDir(r)) ow = r; } catch (e) {}
+            }
+            patch.origin = { kind: 'chat', sessionId: String(origin.sessionId), workspace: ow };
+          } else if (found && sBefore.origin.workspace && path.resolve(String(sBefore.origin.workspace)).toLowerCase() !== found.toLowerCase()
+                     && String(sBefore.origin.sessionId) === String(origin.sessionId)) {
+            patch.origin = Object.assign({}, sBefore.origin, { workspace: found });   // 修正幽靈 origin.workspace
+          }
+          if (Object.keys(patch).length) schedulerManager.updateSchedule(schedRunMatch[1], patch);
+        }
+      }
+      // §3.7 保險：最後要跑的工作區資料夾不存在 → 400，不觸發（null ＝ harness home，照舊放行）。
+      {
+        const sNow = schedulerManager.getSchedule(schedRunMatch[1]);
+        if (sNow && sNow.workspace) {
+          const w = path.resolve(String(sNow.workspace));
+          if (!isUsableWorkspaceDir(w)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: '找不到這筆排程的工作區資料夾：「' + sNow.workspace + '」（解析後為 ' + w + '）。'
+              + '可能是建立時路徑的反斜線被吃掉了；請修正排程的工作區，或觸發時帶正確的 sessionId 讓平台自動判定。本次未觸發。' }));
+            return;
+          }
         }
       }
       const result = schedulerManager.triggerNow(schedRunMatch[1], origin);
@@ -5055,9 +5319,23 @@ ${stylesTag}
       res.end(JSON.stringify({ ok: false, error: 'not-running' }));
       return;
     }
-    if (!run.jobId || !abortJob(run.jobId)) {
-      res.writeHead(409, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'no-job' }));
+    let aborted = !!(run.jobId && abortJob(run.jobId));
+    if (!aborted) {
+      // SCH-STOP: 退一步——用 scheduleId／runId 在 jobs 裡找還在跑、屬於這個排程的 job。
+      for (const [jid, j] of jobs) {
+        const si = j && j.schedInfo;
+        if (si && si.scheduleId === scheduleId && (!si.runId || si.runId === run.id) && j.status === 'running' && abortJob(jid)) { aborted = true; break; }
+      }
+    }
+    if (!aborted) {
+      // 真的找不到程序，但紀錄還標 running（例如 server 重啟留下的孤兒）：直接標成已中止，別讓指揮官卡住。
+      schedulerManager.updateRun(scheduleId, run.id, {
+        status: 'aborted', finishedAt: new Date().toISOString(),
+        delivery: { summary: '🛑 找不到執行程序，已直接標記中止（已產生的變更不會自動還原）' },
+      });
+      broadcastScheduleChange({ reason: 'abort-orphan', scheduleId, runId: run.id, workspace: schedule.workspace });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, runId: run.id, orphan: true }));
       return;
     }
     broadcastScheduleChange({ reason: 'abort-requested', scheduleId, runId: run.id, workspace: schedule.workspace });
@@ -6397,6 +6675,43 @@ ${stylesTag}
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, document: doc }));
       }
+    } catch (e) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: e.message }));
+    }
+    return;
+  }
+
+  // GET /api/documents/:id/info — DOCSORT-4：詳細資訊小視窗用（開窗才呼叫，清單不呼叫）。
+  // 回絕對路徑（真身 / md）、存在與否、大小、檔案系統時間。只 stat，不讀檔內容；
+  // sourcePath 解析後即使跑出工作區外也照實回報路徑，但僅做 stat。
+  // ('/info' 結尾，不會被上面 `^…/([^/]+)$` 的單筆路由吃掉，無順序衝突。)
+  const docInfoMatch = pathname.match(/^\/api\/documents\/([^/]+)\/info$/);
+  if (docInfoMatch && req.method === 'GET') {
+    try {
+      const wctx = resolveWorkspace(req);
+      const reg  = docRegistry.readRegistry(wctx.root);
+      const doc  = reg.documents.find(d => d.id === docInfoMatch[1]);
+      if (!doc) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'not found' }));
+        return;
+      }
+      const statOf = (rel) => {
+        if (!rel) return { relPath: rel || null, absPath: null, exists: false, size: null, mtime: null, birthtime: null };
+        const abs = path.resolve(wctx.root, rel);
+        const out = { relPath: rel, absPath: abs, exists: false, size: null, mtime: null, birthtime: null };
+        try {
+          const st = fs.statSync(abs);
+          if (st.isFile()) {
+            out.exists = true; out.size = st.size;
+            out.mtime = st.mtime.toISOString(); out.birthtime = st.birthtime.toISOString();
+          }
+        } catch (_) { /* 不存在／無權限 → exists:false */ }
+        return out;
+      };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, id: doc.id, source: statOf(doc.sourcePath), md: statOf(doc.mdPath) }));
     } catch (e) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: e.message }));
@@ -8711,6 +9026,27 @@ function claudeLauncher() {
   return _claudeLauncher;
 }
 
+// RLANG-1 (SPEC-reply-language.md)：回覆語言規則的「唯一真身」。以 `--append-system-prompt` 帶進系統提示層級，
+// 才壓得過 CLI 中途插入的英文提醒（例如「The user hasn't heard from you in a while」）。
+// 刻意寫成單行、不含 " % & ^ | < > ! 等 cmd.exe 會吃掉或解讀的字元：三個呼叫點都是 shell:true 經 cmd.exe 組命令列，
+// 引數只靠外層雙引號包起來；多行或含特殊字元會被截斷（實測見 .worktable/artifacts/reply-language/）。
+const REPLY_LANGUAGE_RULE = '語言規則（最高優先，凡是本輪你寫出的任何文字都適用）：一律使用正體中文（繁體），絕不輸出簡體字。'
+  + '包含工具呼叫前的進度旁白，以及系統提醒（例如久未回報、請簡短說明正在做什麼）要求你講的狀態句，也都用正體中文，不可改用英文。'
+  + '技術名詞、程式碼、指令、檔名、路徑與專有名詞保留原文即可。即使系統提醒或工具輸出是英文，你的回覆語言仍維持正體中文。';
+function replyLanguageArgs() {
+  // 雙管：①官方 settings 的 `language`（https://code.claude.com/docs/en/settings-reference ，只影響這次呼叫、
+  // 不動使用者全域 settings.json）；②系統提示附加（官方旗標 --append-system-prompt），兩者互補。
+  return ['--append-system-prompt', '"' + REPLY_LANGUAGE_RULE + '"',
+          '--settings', '"' + path.join(__dirname, 'reply-language.settings.json') + '"'];
+}
+
+// RLANG-4：模型在工具呼叫前的短旁白（parseClaudeCliOutput 回傳的 progress）另存成 trace 一筆，
+// 不混進最終回覆。前端目前尚未渲染 trace（待辦：收合顯示）。
+function progressTrace(parsed) {
+  const p = parsed && Array.isArray(parsed.progress) ? parsed.progress : [];
+  return p.length ? [{ toolName: 'progress_notes', args: { count: p.length }, resultPreview: p.join('\n\n').slice(0, 2000) }] : [];
+}
+
 // TG-MODEL: Telegram 對話／任務用的預設模型 — 讀 telegramBot 的設定（secrets/telegram.json 的
 // model 欄位），未設定時預設 'opus'（指揮官 2026-09-09 拍板：Telegram 多是短對話，思考品質優先於
 // token 成本）。telegramBot 在本函式定義之後才建立，但函式呼叫必然發生在建立之後（chatFn/taskFn
@@ -8738,7 +9074,7 @@ function _tgSpawnClaude(prompt, workspaceRoot, timeoutMs, modelArg) {
       // --output-format json (§UA-1): same shared parser as the other 2 Claude CLI call sites —
       // falls back to plain text on any malformed/missing body, never resolves blank.
       const child = spawn(cmd,
-        [...prefix, '--print', '--output-format', 'json', '--dangerously-skip-permissions', '--model', m],
+        [...prefix, '--print', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...replyLanguageArgs(), '--model', m],
         { shell: true, stdio: ['pipe', 'pipe', 'pipe'], env, cwd: workspaceRoot || HARNESS_HOME }
       );
       let output = '';
@@ -9161,17 +9497,40 @@ function writeClaudeSettingsJson(scope, wctx, patch) {
 }
 // Shipped built-in styles (portal/output-styles/*.md) — seeded into ~/.claude/output-styles/ on
 // first use only (never overwrites a name the user already customized themselves).
+// RLANG-3：內建 style 內容變更時要能更新既有副本，但使用者自改過的不可蓋掉。判斷方式＝「上次種入內容的雜湊」：
+//   ~/.claude/output-styles/.harness-seeded.json 記錄 { 檔名: 上次由平台寫入的 sha256 }。
+//   副本不存在 → 種入並記錄；副本＝新版 → 只補記錄；
+//   副本雜湊＝記錄值（自上次種入後沒被動過）→ 安全覆寫成新版；
+//   副本雜湊≠記錄值（使用者改過）→ 不動，也不再記錄；
+//   沒有記錄（舊版平台種的）→ 只有副本恰等於「已知舊版內容」（OUTPUT_STYLE_LEGACY_HASHES）才視為未改過而更新，否則保守不動。
+const OUTPUT_STYLE_LEGACY_HASHES = {
+  'pm.md': ['3d467db9368183cb4a45a1868570ef215702076eaac424804dc1febc6d870bfd'],   // 9dac98b 版（無「最優先：正體中文」規定）
+};
+function _sha256(buf) { return require('crypto').createHash('sha256').update(buf).digest('hex'); }
 function ensureBuiltinOutputStyles() {
   const shipDir = path.join(__dirname, 'output-styles');
   const dir = outputStylesDir('global');
   try {
     if (!fs.existsSync(shipDir)) return;
     fs.mkdirSync(dir, { recursive: true });
+    const recPath = path.join(dir, '.harness-seeded.json');
+    let rec = {};
+    try { rec = JSON.parse(fs.readFileSync(recPath, 'utf8')) || {}; } catch (e) { rec = {}; }
+    let recDirty = false;
     for (const f of fs.readdirSync(shipDir)) {
       if (!f.endsWith('.md')) continue;
-      const dest = path.join(dir, f);
-      if (!fs.existsSync(dest)) fs.copyFileSync(path.join(shipDir, f), dest);
+      const src = path.join(shipDir, f), dest = path.join(dir, f);
+      const shipBuf = fs.readFileSync(src), shipHash = _sha256(shipBuf);
+      if (!fs.existsSync(dest)) { fs.writeFileSync(dest, shipBuf); rec[f] = shipHash; recDirty = true; continue; }
+      const curHash = _sha256(fs.readFileSync(dest));
+      if (curHash === shipHash) { if (rec[f] !== shipHash) { rec[f] = shipHash; recDirty = true; } continue; }
+      const untouched = rec[f] ? curHash === rec[f] : (OUTPUT_STYLE_LEGACY_HASHES[f] || []).includes(curHash);
+      if (untouched) {
+        fs.writeFileSync(dest, shipBuf); rec[f] = shipHash; recDirty = true;
+        console.log(`[OutputStyle] 內建 style ${f} 已更新到新版（副本未被使用者改過）`);
+      }
     }
+    if (recDirty) fs.writeFileSync(recPath, JSON.stringify(rec, null, 2), 'utf8');
   } catch (e) { console.error('[OutputStyle] seed failed:', e.message); }
 }
 function listOutputStylesInDir(dir, scope) {
@@ -9444,6 +9803,8 @@ const DEFAULT_NAV = {
   audioTopics: true,
   pm: true,
   whiteboard: true,
+  barcodes: true,
+  teleprompter: true,
   uidesign: true
 };
 function buildDefaultManifest(root) {
@@ -10045,6 +10406,41 @@ function extractAgyError(logFile) {
   return null;
 }
 
+// CTI-2（SPEC-chat-topic-index.md §3.2/D6）：「這段主題對話的對象還在不在」。便宜判斷（查檔／查一次小清單）、
+// 每次請求各種資料只讀一次；判斷不了回 null（前端顯示「不確定」），絕不把不確定當成存在。
+function makeTopicExistsFn(wctx) {
+  let schedIds = null, pmIds = null;
+  const tailOf = (t) => String(t.key).slice(t.kind.length + 1);
+  return (t, e) => {
+    if (t.level === 'list') return true;   // 功能清單本身永遠在
+    const id = tailOf(t);
+    switch (t.kind) {
+      case 'file': {
+        const fp = e.filePath || id;
+        const abs = path.resolve(wctx.root, fp);
+        if (!isPathSafe(abs, path.resolve(wctx.root))) return null;
+        return fs.existsSync(abs);
+      }
+      case 'meeting': {
+        const mid = e.meetingId || id;
+        if (!/^[\w.-]+$/.test(mid)) return null;
+        return fs.existsSync(path.join(wctx.harnessDir, 'runtime', 'meetings', mid));
+      }
+      case 'pm': {
+        if (!pmIds) pmIds = new Set((readPm().projects || []).map(p => p.id));
+        const ids = e.pmProjectIds || id.split(',');
+        return ids.length ? ids.every(x => pmIds.has(x)) : null;
+      }
+      case 'schedule': {
+        if (!schedIds) schedIds = new Set(schedulerManager.loadSchedules().map(s => s.id));
+        return schedIds.has(id);
+      }
+      case 'issue': return !!issuesStore.readIssue(HARNESS_HOME, id);
+      default: return null;
+    }
+  };
+}
+
 function saveChatSession(sessionId, messages, trace, dir, filePath, origin, schedInfo, pending, scope, chatContext) {
   // dir lets a background JOB save to ITS OWN workspace's history (captured at job start),
   // not the live (mutable) CHAT_HISTORY_DIR — so a job that finishes after the user switched
@@ -10349,7 +10745,7 @@ function _spawnCliPrintOnce({ provider, modelArg, prompt, wsRoot, timeoutMs } = 
       if (wsRoot) env.HARNESS_PROJECT_ROOT = wsRoot;
       // --output-format json (§UA-1): same shared parser as the other 2 Claude CLI call sites —
       // on a malformed/missing body it falls back to plain text, never an empty resolve().
-      const args = [...prefix, '--print', '--output-format', 'json', '--dangerously-skip-permissions', '--model', modelArg || 'sonnet'];
+      const args = [...prefix, '--print', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...replyLanguageArgs(), '--model', modelArg || 'sonnet'];
       const child = spawn(cmd, args, { cwd, shell: true, stdio: ['pipe', 'pipe', 'pipe'], env });
       let out = '', err = '', done = false;
       const oneShotStartT = Date.now();
@@ -11494,20 +11890,24 @@ const CHAT_CONTEXT_PROVIDERS = {
   notes: function () { return ''; },
   file: function (payload, wctx) {
     const filePath = payload && payload.filePath;
-    if (!filePath || !wctx || !wctx.root) return '';
+    // DOCSORT-5：視圖可附一段純文字備註（排序方式、詳細資訊視窗內容），原樣附在檔案內容之後；
+    // 沒開任何文件（無 filePath）時也單獨注入備註。
+    const viewNote = (payload && typeof payload.viewNote === 'string' && payload.viewNote)
+      ? '\n=== 文件管理畫面狀態 ===\n' + payload.viewNote.slice(0, 3000) + '\n=== 結束 ===\n' : '';
+    if (!filePath || !wctx || !wctx.root) return viewNote;
     try {
       const rootResolved = path.resolve(wctx.root);
       const abs = path.resolve(rootResolved, filePath);
       // Stay inside the workspace (no ../ escape) and only inject real files.
-      if (!((abs === rootResolved || abs.startsWith(rootResolved + path.sep)) && fs.existsSync(abs) && fs.statSync(abs).isFile())) return '';
+      if (!((abs === rootResolved || abs.startsWith(rootResolved + path.sep)) && fs.existsSync(abs) && fs.statSync(abs).isFile())) return viewNote;
       let content = fs.readFileSync(abs, 'utf8');
       const LIMIT = 8 * 1024;
       const truncated = content.length > LIMIT;
       if (truncated) content = content.slice(0, LIMIT);
       return '\n=== 目前開啟的檔案（你正在和使用者一起看這個檔，可直接針對它回答或修改）===\n'
         + '路徑：' + filePath + '\n--- 內容開始 ---\n' + content + '\n--- 內容結束 ---'
-        + (truncated ? '\n（檔案過長，僅注入前 8KB；需要完整內容請用讀檔工具讀 ' + filePath + '）' : '') + '\n';
-    } catch (e) { return ''; /* file unreadable → skip injection, still answer */ }
+        + (truncated ? '\n（檔案過長，僅注入前 8KB；需要完整內容請用讀檔工具讀 ' + filePath + '）' : '') + '\n' + viewNote;
+    } catch (e) { return viewNote; /* file unreadable → skip file injection, still answer */ }
   },
   meeting: function (payload, wctx) {
     const meetingId = payload && payload.meetingId;
@@ -11575,7 +11975,7 @@ const CHAT_CONTEXT_PROVIDERS = {
         const all = issuesStore.listIssues(HARNESS_HOME);
         const open = all.filter(function (i) { return issuesStore.OPEN_STATUSES.indexOf(i.status) !== -1; }).length;
         const lines = all.slice(0, 100).map(function (i) {
-          return '#' + i.id + ' [' + typeLabel(i.type) + '][' + i.status + '] ' + clip(i.title, 60) + '（畫面：' + (i.view || i.route || '—') + '，工作區：' + (i.workspace || '—') + '）';
+          return '#' + i.id + ' [' + typeLabel(i.type) + '][' + i.status + ']' + (i.auto ? '[自動建單×' + (i.auto.count || 1) + ']' : '') + ' ' + clip(i.title, 60) + '（畫面：' + (i.view || i.route || '—') + '，工作區：' + (i.workspace || '—') + '）';
         });
         return '\n=== 問題回報清單（指揮官在「問題回報」頁，尚未點開任何一筆；共 ' + all.length + ' 筆，未結案 ' + open + ' 筆）===\n'
           + (lines.length ? lines.join('\n') : '（還沒有任何回報）') + (all.length > 100 ? '\n（只列最新 100 筆）' : '') + '\n=== 清單結束 ===\n'
@@ -11587,6 +11987,7 @@ const CHAT_CONTEXT_PROVIDERS = {
       const dir = path.join(issuesStore.issuesDir(HARNESS_HOME), String(it.id));
       let p = '\n=== 指揮官正在看的問題單 #' + it.id + '（你正在和指揮官一起討論這一筆）===\n';
       p += '類型：' + typeLabel(it.type) + '｜狀態：' + it.status + '｜建立：' + it.createdAt + '\n';
+      if (it.auto) p += '來源：系統自動建立（' + (it.auto.source === 'uncaught' ? '畫面程式錯誤' : '操作失敗提示') + '），同一錯誤共出現 ' + (it.auto.count || 1) + ' 次，第一次 ' + it.auto.firstAt + '、最後一次 ' + it.auto.lastAt + '；不是指揮官手動回報的。\n';
       p += '標題：' + it.title + '\n說明：' + it.description + '\n';
       p += '回報時所在畫面：' + (it.view || '—') + '（路由 ' + (it.route || '—') + '）｜工作區：' + (it.workspace || '—') + '｜平台版本：' + (it.version || '—') + '\n';
       if (it.env) p += '環境：' + clip(JSON.stringify(it.env), 600) + '\n';
@@ -11781,6 +12182,45 @@ const CHAT_CONTEXT_PROVIDERS = {
         + '設計取捨請遵循本工作區的設計指南（GET /api/ui/guideline）與技能 /ui-design、/ui-demo。\n';
       return p;
     } catch (e) { return ''; /* UI 設計資料讀不到 → 略過注入，仍照常回答 */ }
+  },
+  // BT1 (SPEC-barcode-teleprompter.md §3 / SPEC-view-chat-context.md)：頭像在條碼產生器開的對話。
+  // 內容一律從工作區的條碼集檔現讀（不信任前端傳來的值），值太多時截斷並註明總數。
+  barcodes: function (payload, wctx) {
+    try {
+      const root = (wctx && wctx.root) || WORKSPACE_ROOT;
+      const s = payload && payload.setId ? barcodesStore.readSetSync(root, payload.setId) : null;
+      const api = '\n你可以用 API 直接改（帶 X-Workspace）：GET/POST /api/barcodes、GET/PUT/DELETE /api/barcodes/<id>；'
+        + 'PUT body `{ title?, format?: "CODE39"|"QR", layout?: {perRow 2~6}, items?: [{value}] }`，items 會整份取代（先 GET 再改）。'
+        + '刪除條碼集是破壞性操作，先問使用者；新增或改值不必先問。CODE39 只支援大寫英文、數字與 - . 空白 $ / + %，中文等字元不能產生條碼。\n';
+      if (!s) return '\n=== 條碼產生器（本工作區）===\n（使用者正在條碼產生器，但目前沒有選中任何條碼集）\n' + api;
+      const LIMIT = 200;
+      let p = '\n=== 目前開啟的條碼集（你正在和使用者一起看它）===\n';
+      p += '標題：' + s.title + '（id: ' + s.id + '）\n格式：' + (s.format === 'QR' ? 'QR Code' : 'CODE39')
+        + '　每列張數：' + s.layout.perRow + '　共 ' + s.items.length + ' 筆值\n--- 值清單（序號. 值）---\n';
+      p += s.items.slice(0, LIMIT).map((it, i) => (i + 1) + '. ' + it.value).join('\n') + '\n';
+      if (s.items.length > LIMIT) p += '（值太多，只列前 ' + LIMIT + ' 筆，全部共 ' + s.items.length + ' 筆；要看完整內容請 GET /api/barcodes/' + s.id + '）\n';
+      p += '=== 條碼集結束 ===\n' + api;
+      return p;
+    } catch (e) { return ''; }
+  },
+  // BT2 (SPEC-barcode-teleprompter.md §4 / SPEC-view-chat-context.md)：頭像在提詞器開的對話。
+  // 講稿內容一律從工作區檔案現讀（不信任前端傳來的字），太長截斷並註明總字數。
+  teleprompter: function (payload, wctx) {
+    try {
+      const root = (wctx && wctx.root) || WORKSPACE_ROOT;
+      const s = payload && payload.scriptId ? teleprompterStore.readScriptSync(root, payload.scriptId) : null;
+      const api = '\n你可以用 API 直接改（帶 X-Workspace）：GET/POST /api/teleprompter、GET/PUT/DELETE /api/teleprompter/<id>；'
+        + 'PUT body `{ title?, text?, settings? }`（text 整份取代，先 GET 再改）；工作區預設顯示設定 GET/PUT /api/teleprompter-settings。'
+        + '講稿格式：`#` 開頭的行是章節標題、`--` 開頭的行是舞台指示（只顯示成提示、不唸）、其餘每行就是一句要唸的詞。'
+        + '刪除講稿是破壞性操作，先問使用者；新增或改文字不必先問。\n';
+      if (!s) return '\n=== 提詞器（本工作區）===\n（使用者正在提詞器，但目前沒有選中任何講稿）\n' + api;
+      const LIMIT = 8000;
+      let p = '\n=== 目前開啟的講稿（你正在和使用者一起看它）===\n標題：' + s.title + '（id: ' + s.id + '）　共 ' + s.text.length + ' 字\n--- 講稿全文 ---\n';
+      p += s.text.slice(0, LIMIT) + '\n';
+      if (s.text.length > LIMIT) p += '（講稿太長，只列前 ' + LIMIT + ' 字，全文共 ' + s.text.length + ' 字；要看完整內容請 GET /api/teleprompter/' + s.id + '）\n';
+      p += '=== 講稿結束 ===\n' + api;
+      return p;
+    } catch (e) { return ''; }
   },
   // SPEC-view-chat-context.md §3.1 (CTX4) + SPEC-whiteboard.md §8 — 頭像在白板頁開的對話。
   // 「跟著畫面走」：payload.boardId 指的就是使用者眼前那張白板；沒有 boardId（vendor 還在載）就
@@ -12001,10 +12441,10 @@ function buildChatPrompt(messages, contextFilePath, wctx, context, provider, cha
   if (chatSessionId) {
     p += '\n【對話裡轉背景的三條路】'
       + '【硬規則】長工一律走 POST /api/chat/delegate；不得用 CLI 內建 Agent 工具的背景模式、Bash 的背景執行、或任何「回覆結束後還要繼續跑」的方式代替——那些在本次回覆結束時就會被終止、平台看不到、也不會有結果回寫。前景、會在本次回覆內完成的子代理可以用。'
-      + '①要在這次對話裡把一件長工做掉：直接 POST /api/chat/delegate（帶 sessionId:"' + chatSessionId + '"），'
+      + '①要在這次對話裡把一件長工做掉：直接 POST /api/chat/delegate（帶 sessionId:"' + chatSessionId + '"；不必再帶工作區，平台會依 sessionId 自動判定所屬工作區），'
       + '它天然不會出現在排程清單、完成後結果自動回寫這條對話。'
       + '②若情況特殊改用 POST /api/schedules 建一次性任務（trigger:{"type":"once"}）再 POST /api/schedules/<id>/run 觸發：'
-      + 'request body 務必帶 origin:{"kind":"chat","sessionId":"' + chatSessionId + '"}（workspaceRoot = ' + (wctx && wctx.root) + '）'
+      + 'request body 務必帶 origin:{"kind":"chat","sessionId":"' + chatSessionId + '"}（workspaceRoot = ' + (wctx && wctx.root ? String(wctx.root).replace(/\\/g, '/') : '') + '；帶了 sessionId 平台就會依它自動判定工作區，路徑若要寫一律用正斜線）'
       + '且顯式帶 chatTask:true——這樣它才會從排程清單隱藏、結果回寫到這條對話；忘記帶，排程照樣建立/觸發成功，但會留在排程清單製造噪音，結果也回不到這裡。'
       + '③指揮官明確要的「週期性定時排程」照常建、不要帶 chatTask，它本該留在排程清單讓他看得到。\n';
   }
@@ -12109,6 +12549,16 @@ function cmqSubmit(ctx, opts) {
 // return until that whole tree is gone. An orphaned daemon therefore left the supervisor stuck waiting —
 // exactly what forced a manual Ctrl+C on every restart. `taskkill /T` takes each child's whole subtree
 // (a python worker may have grandchildren of its own).
+// SCH-STOP: 共用的「整棵程序樹」收法。Windows 用 taskkill /F /T（一次帶多個 /PID），其他平台不動作。
+function taskkillTrees(pids, opts) {
+  if (process.platform !== 'win32' || !pids || !pids.length) return;
+  const cp = require('child_process');
+  const args = ['/F', '/T'];
+  for (const pid of pids) { args.push('/PID', String(pid)); }
+  if (opts && opts.async) { try { cp.execFile('taskkill', args, { windowsHide: true, timeout: 8000 }, () => {}); } catch (e) {} return; }
+  try { cp.execFileSync('taskkill', args, { stdio: 'ignore', timeout: 8000 }); } catch (e) {}
+}
+
 function killSpawnedChildren(reason) {
   const pids = [];
   const add = (c) => { try { if (c && c.pid) pids.push(c.pid); } catch (e) {} };
@@ -12123,10 +12573,7 @@ function killSpawnedChildren(reason) {
   console.log(`\x1b[33m[Harness] 收拾 ${live.length} 個常駐子程序後再${reason || '結束'}…\x1b[0m`);
   // ONE taskkill invocation with repeated /PID flags: taskkill walks the process-tree snapshot once and
   // kills every tree in a single pass, instead of N serial spawns each doing its own full snapshot walk.
-  const { execFileSync } = require('child_process');
-  const args = ['/F', '/T'];
-  for (const pid of live) { args.push('/PID', String(pid)); }
-  try { execFileSync('taskkill', args, { stdio: 'ignore', timeout: 8000 }); } catch (e) {}
+  taskkillTrees(live);
 }
 
 function snapshotWctx(wctx) {
@@ -12175,7 +12622,16 @@ function abortJob(jobId) {
   }
   if (!j || j.status !== 'running') return false;
   j.aborted = true;
-  try { if (j.proc) j.proc.kill('SIGINT'); } catch (e) {}
+  // SCH-STOP: Windows 上 Node 的 kill('SIGINT') 等同強制結束「那一個 pid」，而 CLI 是 shell:true 經 cmd.exe 起的，
+  // 只會死外層、孫程序（真正的 claude/node）變孤兒。孤兒一旦脫離父子關係，之後 taskkill /T 就找不到它，
+  // 所以 Windows 必須「先」趁樹還在時整棵收；其他平台維持原本的 SIGINT。
+  const pid = j.proc && j.proc.pid;
+  const fallbackKill = () => { try { if (j.proc) j.proc.kill('SIGINT'); } catch (e) {} };
+  if (process.platform === 'win32' && pid) {
+    // 同步收樹（約數百毫秒），之後才補一次 kill 當保險——順序不可顛倒，否則 taskkill 找不到子孫。
+    taskkillTrees([pid]);
+    fallbackKill();
+  } else fallbackKill();
   return true;
 }
 
@@ -13297,17 +13753,19 @@ function chatViaClaude(ctx) {
   // ledger. The ONLY parser allowed to interpret this output is usageTracker.parseClaudeCliOutput
   // (shared by all 3 Claude CLI call sites) — it has its own fallback-to-plain-text guard, so a
   // malformed/missing JSON body never blanks the user's reply (see its header comment).
-  const args = [...prefix, '--print', '--output-format', 'json', '--dangerously-skip-permissions', '--model', mappedModel];
-  const displayCommand = `${label} --print --model ${mappedModel} "${ctx.fullPrompt.slice(0, 80)}..."`;
+  // CEFF: 推理強度——沒選/default/不合法值一律不帶 --effort（交給 CLI 自己決定，行為與改前相同）。
+  const claudeEffort = (typeof ctx.effort === 'string' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(ctx.effort)) ? ctx.effort : null;
+  const args = [...prefix, '--print', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...replyLanguageArgs(), '--model', mappedModel, ...(claudeEffort ? ['--effort', claudeEffort] : [])];
+  const displayCommand = `${label} --print --model ${mappedModel}${claudeEffort ? ` --effort ${claudeEffort}` : ''} "${ctx.fullPrompt.slice(0, 80)}..."`;
   const startT = Date.now();
-  console.log(`[Chat] Claude (claude-code) starting, model=${mappedModel} ...`);
+  console.log(`[Chat] Claude (claude-code) starting, model=${mappedModel}${claudeEffort ? ` effort=${claudeEffort}` : ''} ...`);
   const child = spawn(cmd, args, { cwd: ctx.wctx.root, shell: true, stdio: ['pipe', 'pipe', 'pipe'], env: Object.assign({}, process.env, { GEMINI_CLI_TRUST_WORKSPACE: 'true' }) });
   ctx.proc = child;   // handle for explicit abort
   let stdoutData = '', stderrData = '', processExited = false, timedOut = false;
   const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Claude timeout (60m) — killing process'); try { child.kill('SIGINT'); } catch (e) {} } }, 3600000);
   // Browser disconnect → detach (job survives); only explicit abort kills.
   ctx.res.on('close', () => { ctx.detached = true; });
-  child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, stdoutData, 'claude_cli_execution'); });
+  child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, usageTracker.extractClaudePartialText(stdoutData), 'claude_cli_execution'); });
   child.stderr.on('data', (d) => stderrData += d.toString());
   child.on('close', (code) => {
     processExited = true; clearTimeout(absTimeout);
@@ -13317,7 +13775,9 @@ function chatViaClaude(ctx) {
     // through one function instead of each call site re-implementing the fallback.
     const parsedCli = usageTracker.parseClaudeCliOutput(stdoutData || stderrData, cleanCliOutput);
     let replyText = parsedCli.text;
-    const rl = detectRateLimit('claude', stdoutData + '\n' + stderrData, '');
+    // CRC-FIX: stream-json 的原始 stdout 含工具結果（可能剛好引用到「usage limit」字樣），不能整包掃；
+    // 只掃解析後的回覆文字＋stderr。
+    const rl = detectRateLimit('claude', parsedCli.text + '\n' + stderrData, '');
     let extraMeta = null;
     if (rl.limited) {                                         // Part B — limit
       recordLimitOutcome('claude', mappedModel, { status: 'limited', resetAt: rl.resetAt, error: 'limit' });
@@ -13330,7 +13790,7 @@ function chatViaClaude(ctx) {
     if (!extraMeta && (ctx.aborted || (timedOut && code !== 0)) && replyText && !replyText.startsWith('❌')) extraMeta = { interrupted: true, reason: ctx.aborted ? 'aborted' : 'timeout' };
     // §UA-3: record this execution's token bill (best-effort, never blocks/throws).
     recordCliUsage(ctx, 'claude', mappedModel, parsedCli.usage, parsedCli.costUsd, parsedCli.source, startT);
-    respondChat(ctx, replyText, [{ toolName: 'claude_cli_execution', args: { command: displayCommand, exitCode: code }, resultPreview: replyText.slice(0, 500) }], extraMeta);
+    respondChat(ctx, replyText, [{ toolName: 'claude_cli_execution', args: { command: displayCommand, exitCode: code }, resultPreview: replyText.slice(0, 500) }, ...progressTrace(parsedCli)], extraMeta);
   });
   child.on('error', (err) => { processExited = true; ctx.status = 'done'; cmqRelease(ctx); if (ctx.detached) return; if (!ctx.res.headersSent) { try { ctx.res.writeHead(500, { 'Content-Type': 'application/json' }); ctx.res.end(JSON.stringify({ error: `Failed to spawn Claude CLI: ${err.message}` })); } catch (e) {} } });
   try { child.stdin.write(ctx.fullPrompt); child.stdin.end(); } catch (e) {}

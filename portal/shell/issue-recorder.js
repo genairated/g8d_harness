@@ -58,6 +58,8 @@
       p.stack = clip(p.stack, MAX_STACK); p.message = clip(p.message, 1000);
       st.errors.push(p); if (st.errors.length > MAX_ERR) st.errors.shift();
       custom(kind, p);
+      // IR4-AUTO：畫面當掉（未捕捉錯誤／未處理的 Promise 失敗）通知自動回報，不另註冊一套收集器
+      if (kind === 'error') { try { window.dispatchEvent(new CustomEvent('harness:uncaught-error', { detail: { message: p.message, source: p.source || '', stack: p.stack || '' } })); } catch (x) {} }
     } catch (e) {}
   }
   function stackOf(args) {

@@ -13,6 +13,7 @@ const NO_SIDEBAR = new Set([
   'deck',        // 由 ensureDeckView() / wiki 預覽進入
   'wiki',        // 由 loadFile() 進入（幾乎每個面板都會呼叫）
   'wb-beautify', // 白板內的子工具，非獨立頁
+  'barcode-encode', // 條碼產生器的純函式模組（由 views/barcodes.js import），非獨立頁
 ]);
 
 const target = process.argv[2] || path.join(__dirname, '..', 'index.html');

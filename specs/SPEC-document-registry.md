@@ -304,6 +304,21 @@
 
 **開放（先採預設、不卡住）**：① 「更多 ▾」用下拉還是 overflow icon → 先下拉；② workbook PDF 若某 sheet 欄過寬 → 先自動縮放/換頁（不做列印區域設定）；③ pptx PDF 是否含備忘稿頁 → 先不含（純投影片頁，與現有 pptx 匯出一致）。
 
+## 14. 清單排序＋最後修改時間＋詳細資訊視窗（v0.8，worktable DOCSORT，2026-11-09）— ⏳ 已改、待 Deploy
+> 動機（Charles 2026-11-09）：文件多了之後想依檔名／建立／修改日期排序，卡片上直接看到最後修改時間，並能查某份文件「真身到底在磁碟哪裡」。
+
+**(A) 時間定義**：建立時間＝`bornAt || convertedAt`；最後修改＝`updatedAt`（registry 每次變更都會刷新）。皆無 → 顯示 `--`，排序時一律排最後（升降冪皆然）。一律用**本地時間**格式化（不用 `toISOString` 切字串，避免差時區／差一天）。
+
+**(B) 排序**（`portal/index.html` `_docSortList`，篩選後套用，與搜尋／篩選並存）：依據＝檔名／建立日期／最近修改日期，方向＝升冪／降冪。檔名以 `_docDisplayName` 用 `localeCompare(…,'zh-Hant',{numeric:true})`。工具列「排序 ▾」popover（`documents.js`），按鈕顯示目前排序（如「修改 ↓」，title 為全名）。選擇存 localStorage `doc_sort:<工作區>`，預設「最近修改·降冪」。
+
+**(C) 卡片時間**：badge 列右側顯示最後修改時間；`#doc-list` 設 `container-type:inline-size`，容器 ≥300px 顯示 `YYYY/MM/DD HH:mm`，較窄顯示 `MM/DD HH:mm`（純 CSS container query，不量寬度）；`title` 為含秒的完整時間。
+
+**(D) 詳細資訊小視窗**：卡片外層為 `div.doc-list-row`，原選取按鈕不變，ⓘ（lucide `info`）絕對定位於右上（`stopPropagation`，不觸發選取）。點擊開 modal（Esc／點背景關閉、深色模式、文字可選取、逐列「複製」）：檔名、型別、來源、修改次數、未寫回真身、建立／最後修改（含秒）、**真身實體路徑**（Windows 反斜線；無 sourcePath→`N/A`，不存在→加註「檔案不存在」）、真身大小與系統修改時間、md 檔絕對＋工作區相對路徑、文件 id。
+
+**(E) API**：`GET /api/documents/:id/info`（`resolveWorkspace` 工作區隔離；404＝id 不存在）→ `{ok,id,source:{relPath,absPath,exists,size,mtime,birthtime},md:{…}}`。只 `stat`、不讀內容；路徑跑出工作區外仍照實回報。**開窗才呼叫**，清單不呼叫。
+
+**(F) 頭像對話**：`getChatContext()` payload 加 `viewNote`（目前排序；詳細資訊視窗開著時再附該文件詳細資訊，脈絡改以該文件為準）；server `file` provider 把 `viewNote` 附進 prompt。限制：完全沒開文件且沒開視窗時維持原行為（無脈絡）。
+
 ## 13. Changelog
 | Date | Version | Author | Description |
 |:-----|:--------|:-------|:------------|
