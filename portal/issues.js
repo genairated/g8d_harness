@@ -192,10 +192,16 @@ async function scanAll(harnessHome) {
     catch (e) { return undefined; }   // 壞檔／半成品資料夾略過（與舊的 readIssue 回 null 一致）
   });
 }
+// 指紋＝「編號＋issue.json 修改時間」的集合：不只偵測新增／刪除，連「繞過 syncIndex 直接改檔」（手動編輯、
+// 別的程序改狀態）也會讓指紋對不上 → 核對時自動重建。只 stat、不開檔；每 50 筆讓出一次。
 async function fingerprintIds(harnessHome) {
   let names = [];
   try { names = (await fsp.readdir(issuesDir(harnessHome))).filter(n => /^\d+$/.test(n)); } catch (e) {}
-  return listIndex.idSetFingerprint(names);
+  const parts = await listIndex.eachYield(names, async (n) => {
+    try { return n + '@' + Math.floor((await fsp.stat(path.join(issuesDir(harnessHome), n, 'issue.json'))).mtimeMs); }
+    catch (e) { return n + '@0'; }   // 半成品資料夾（無 issue.json）：仍計入編號，與 scanAll 略過它不衝突
+  });
+  return listIndex.idSetFingerprint(parts);
 }
 
 // 伺服器啟動時呼叫一次。其他工作區的路徑回 null（問題單只有 harness home 這一份目錄）。
