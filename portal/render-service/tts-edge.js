@@ -4,7 +4,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
 
 // "Microsoft Xiaoyi Online (Natural) - Chinese (Mainland)" → "zh-CN-XiaoyiNeural"
 function browserVoiceToEdge(name) {
@@ -38,12 +38,14 @@ function loadVoiceConfig(harnessHome) {
 }
 
 // Synthesise one text → mp3 via python edge_tts. Text read from a temp file (no shell escaping).
-function textToMp3(text, outPath, { voice = 'zh-CN-XiaoyiNeural', rate = '+0%' } = {}) {
+async function textToMp3(text, outPath, { voice = 'zh-CN-XiaoyiNeural', rate = '+0%' } = {}) {
   const tmpTxt = path.join(os.tmpdir(), `hana_edge_${Date.now()}_${Math.random().toString(36).slice(2)}.txt`);
   fs.writeFileSync(tmpTxt, text, 'utf8');
   try {
-    execFileSync('python', ['-m', 'edge_tts', '-f', tmpTxt, '-v', voice, '--rate', rate, '--write-media', outPath],
-      { timeout: 120000, stdio: 'pipe' });
+    await new Promise((resolve, reject) => {   // LAG-2：非同步，不佔住伺服器主線
+      execFile('python', ['-m', 'edge_tts', '-f', tmpTxt, '-v', voice, '--rate', rate, '--write-media', outPath],
+        { timeout: 120000, windowsHide: true }, (err) => err ? reject(err) : resolve());
+    });
   } finally {
     try { fs.unlinkSync(tmpTxt); } catch (_) {}
   }
@@ -57,7 +59,7 @@ async function transcriptsToAudio(transcripts, outDir, opts = {}) {
     const text = (transcripts[i] || '').trim();
     const outPath = path.join(outDir, `slide_${String(i).padStart(3, '0')}.mp3`);
     if (text) {
-      textToMp3(text, outPath, opts);
+      await textToMp3(text, outPath, opts);
       results.push({ index: i, wavPath: outPath, transcript: text });
     } else {
       results.push({ index: i, wavPath: null, transcript: '' });

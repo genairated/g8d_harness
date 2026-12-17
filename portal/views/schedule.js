@@ -759,7 +759,9 @@ function renderSchedRunDetail() {
 
 async function schedOpenRun(schedId, runId) {
   const r = await (await fetch(`/api/runs/${runId}`)).json();
+  if (!container) return;            // 等回應期間使用者已離開排程畫面
   const el = container.querySelector('#sched-run-detail');
+  if (!el) return;
   schedRunDetailRawMode = false;
   schedRunPromptRaw = ''; schedRunReplyRaw = '';
   schedRunPromptNotice = false; schedRunReplyNotice = false;
@@ -787,6 +789,7 @@ async function schedOpenRun(schedId, runId) {
       schedRunPromptRaw = r.error || '（無法讀取）'; schedRunPromptNotice = true;
     }
   }
+  if (!container || !el.isConnected) return;   // 讀逐字稿期間離開畫面
   renderSchedRunDetail();
   el.classList.remove('hidden');
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });

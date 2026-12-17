@@ -10184,24 +10184,94 @@
     // ISSUE7：主對話畫面是進入 /app/chat 才建立、離開就拆掉的；離開後 #chat-messages-container
     // 不存在，舊函式（SSE 刷新、回覆到達）不得假設它還在。
     function chatPanelMounted() { return !!document.getElementById('chat-messages-container'); }
+    // LAG-3：長對話只先畫最近 N 組往返（一組＝一則使用者訊息起算），往上捲到頂再補畫更早的 N 組。
+    // 訊息資料（tab.messages）仍整份在記憶體；補畫的列沿用原本的 index，刪除／編號不受影響。
+    const CHAT_RENDER_GROUPS = 10;
+    let _chatInsertBefore = null;   // 補畫模式：新列插在這個節點之前（null＝照舊接在最後）
+    let _chatBatchRender = false;   // 批次畫：略過每列各掃一次全頁圖示／強制捲到底，由呼叫端收尾一次做
+    function chatWindowStart(msgs, groups) {
+      let c = 0;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === 'user' && ++c >= groups) return i;
+      }
+      return 0;
+    }
+    function chatCountUsers(msgs) { let c = 0; for (const m of msgs) if (m.role === 'user') c++; return c; }
+    function renderMsgRowAt(msg, i) {
+      if (msg.role === 'user' && typeof msg.content === 'string') appendMessageToUI('user', msg.content, null, null, msg.turns || null, msg.attachments || null, i, msg.ts || null);
+      else if (msg.role === 'assistant') {
+        const text = Array.isArray(msg.content) ? msg.content.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n') : msg.content;
+        // CBGU-4（配合 CBG-6）：trace 不再一律傳 null——改傳這則訊息自己身上的 trace（新檔有，
+        // 舊檔相容走 server 端 GET /api/chat/history/:id 的補救：只救得回最後一輪，見 spec §3.5）。
+        appendMessageToUI('assistant', text, msg.trace || null, msg.meta || null, null, null, i, msg.ts || null);
+      }
+    }
+    function chatOlderSentinelHtml() {
+      return '<div id="chat-older-sentinel" class="w-full max-w-3xl mx-auto text-center text-[11px] text-slate-400 dark:text-slate-500 py-2 cursor-pointer select-none">↑ 往上捲動載入更早的訊息…</div>';
+    }
+    function chatLoadOlder() {
+      const tab = activeTab();
+      const container = document.getElementById('chat-messages-container');
+      if (!tab || !container || !(tab.winStart > 0) || container._lagBusy) return;
+      const sentinel = document.getElementById('chat-older-sentinel');
+      if (!sentinel) return;
+      container._lagBusy = true;
+      try {
+        const prevStart = tab.winStart;
+        const groups = (tab.winGroups || CHAT_RENDER_GROUPS) + CHAT_RENDER_GROUPS;
+        const newStart = chatWindowStart(tab.messages, groups);
+        if (newStart >= prevStart) { tab.winGroups = groups; return; }
+        const prevH = container.scrollHeight, prevTop = container.scrollTop;
+        _chatInsertBefore = sentinel.nextSibling;
+        _chatBatchRender = true;
+        try { for (let i = newStart; i < prevStart; i++) renderMsgRowAt(tab.messages[i], i); }
+        finally { _chatInsertBefore = null; _chatBatchRender = false; }
+        tab.winGroups = groups; tab.winStart = newStart;
+        if (newStart <= 0) sentinel.remove();
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+        container.scrollTop = prevTop + (container.scrollHeight - prevH);   // 鎖住視線：使用者正在看的內容不被推走
+      } finally { container._lagBusy = false; }
+    }
+    // 若要操作的訊息（index）還沒畫出（跳轉／搜尋用）：先補畫到包含它為止。
+    function chatEnsureMessageRendered(index) {
+      const tab = activeTab();
+      let guard = 0;
+      while (tab && tab.winStart > 0 && index < tab.winStart && guard++ < 1000) chatLoadOlder();
+    }
+    function chatBindOlderScroll(container) {
+      if (container._lagBound) return;
+      container._lagBound = true;
+      let ticking = false;
+      container.addEventListener('scroll', () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => { ticking = false; if (container.scrollTop < 160) chatLoadOlder(); });
+      }, { passive: true });
+      container.addEventListener('click', (e) => { if (e.target.closest('#chat-older-sentinel')) chatLoadOlder(); });
+    }
     function renderActiveTab() {
       const tab = activeTab();
       const container = document.getElementById('chat-messages-container');
       if (!container) return; // 對話頁沒開：安全 no-op（回到對話頁時 mount 會自行 renderActiveTab）
       container.innerHTML = '';
+      chatBindOlderScroll(container);
       if (!tab || !tab.messages.length) {
         container.innerHTML = emptyStateHtml();
         if (typeof lucide !== 'undefined') lucide.createIcons();
       } else {
-        tab.messages.forEach((msg, i) => {
-          if (msg.role === 'user' && typeof msg.content === 'string') appendMessageToUI('user', msg.content, null, null, msg.turns || null, msg.attachments || null, i, msg.ts || null);
-          else if (msg.role === 'assistant') {
-            const text = Array.isArray(msg.content) ? msg.content.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n') : msg.content;
-            // CBGU-4（配合 CBG-6）：trace 不再一律傳 null——改傳這則訊息自己身上的 trace（新檔有，
-            // 舊檔相容走 server 端 GET /api/chat/history/:id 的補救：只救得回最後一輪，見 spec §3.5）。
-            appendMessageToUI('assistant', text, msg.trace || null, msg.meta || null, null, null, i, msg.ts || null);
-          }
-        });
+        // 重畫（刪除／重新整理／背景回寫）時保留使用者已展開的範圍；有新往返進來就一起加寬，最新的不會被擠掉。
+        const users = chatCountUsers(tab.messages);
+        let groups = tab.winGroups || CHAT_RENDER_GROUPS;
+        if (tab.winUsers != null && users > tab.winUsers) groups += users - tab.winUsers;
+        tab.winUsers = users; tab.winGroups = groups;
+        const start = chatWindowStart(tab.messages, groups);
+        tab.winStart = start;
+        if (start > 0) container.insertAdjacentHTML('afterbegin', chatOlderSentinelHtml());
+        _chatBatchRender = true;
+        try { for (let i = start; i < tab.messages.length; i++) renderMsgRowAt(tab.messages[i], i); }
+        finally { _chatBatchRender = false; }
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+        container.scrollTop = container.scrollHeight;
       }
       // X5 (SPEC-chat-durability): a `pending` session was cut off before finalize — the user's
       // question is on disk (X1/X2) but no assistant message exists yet. Synthesize a placeholder
@@ -10240,6 +10310,7 @@
       if (!tab) return;
       activeTabId = tabId;
       tab.hasNew = false;
+      tab.winGroups = 0; tab.winUsers = null;   // LAG-3：切換對話一律從「最近 N 組」重新開始
       setTimeout(chatSyncTouchedActiveTab, 0);   // CTI-5：切回的頁籤若剛被頭像對話動過，自動重讀
       const sel = document.getElementById('chat-model-select');
       if (sel && tab.model) sel.value = tab.model;
@@ -11585,8 +11656,9 @@
           '<i data-lucide="trash-2" class="h-3.5 w-3.5"></i></button>');
       }
 
-      container.appendChild(row);
+      if (_chatInsertBefore) container.insertBefore(row, _chatInsertBefore); else container.appendChild(row);
       if (role !== 'user') Prism.highlightAllUnder(row);
+      if (_chatBatchRender) return;   // LAG-3：批次畫由呼叫端收尾一次（圖示、捲動）
       lucide.createIcons();
       container.scrollTop = container.scrollHeight;
     }

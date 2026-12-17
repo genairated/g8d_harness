@@ -506,6 +506,40 @@ function traceSync(label, fn) {
   finally { console.log('[sync] ✓ ' + label + ' (' + (Date.now() - _t) + 'ms)'); }
 }
 
+// LAG-2：spawnSync 的非同步替身。回傳形狀與 spawnSync 相同（status/signal/stdout/stderr/error），
+// 呼叫端只需改成 `await spawnAsync(...)`；子程序執行期間主線仍可處理其他請求。
+// 支援 env/cwd/timeout/encoding/shell/stdio（與 spawnSync 同名選項）；逾時會殺掉子程序並回 error.code='ETIMEDOUT'。
+function spawnAsync(cmd, args, opts) {
+  opts = opts || {};
+  return new Promise((resolve) => {
+    const cp = require('child_process');
+    let child;
+    const stdio = opts.stdio || 'pipe';
+    try {
+      child = cp.spawn(cmd, args || [], { env: opts.env, cwd: opts.cwd, shell: opts.shell, stdio, windowsHide: true });
+    } catch (e) { return resolve({ status: null, signal: null, stdout: null, stderr: null, error: e }); }
+    const outC = [], errC = [];
+    let timedOut = false, spawnErr = null, done = false;
+    if (child.stdout) child.stdout.on('data', d => outC.push(d));
+    if (child.stderr) child.stderr.on('data', d => errC.push(d));
+    const timer = opts.timeout ? setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch (e) {}
+    }, opts.timeout) : null;
+    const finish = (status, signal) => {
+      if (done) return; done = true;
+      if (timer) clearTimeout(timer);
+      const enc = opts.encoding;
+      const toOut = (c) => { if (!c.length) return enc ? '' : Buffer.alloc(0); const b = Buffer.concat(c); return enc ? b.toString(enc === 'buffer' ? 'utf8' : enc) : b; };
+      let error = spawnErr;
+      if (!error && timedOut) { error = new Error('spawnAsync ' + cmd + ' ETIMEDOUT'); error.code = 'ETIMEDOUT'; }
+      resolve({ status: timedOut ? null : status, signal: signal || null, stdout: child.stdout ? toOut(outC) : null, stderr: child.stderr ? toOut(errC) : null, error: error || undefined });
+    };
+    child.on('error', e => { spawnErr = e; finish(null, null); });
+    child.on('close', (code, signal) => finish(code, signal));
+  });
+}
+
 // Generic extension point: optional private plugins may register additional HTTP routes.
 // Each handler is (req, res, pathname, parsedUrl) => boolean (true = it claimed the request).
 // Absent in the public edition → the array simply stays empty and no routes are added.
@@ -1100,17 +1134,16 @@ apiRouter.post('/api/meeting/transcript-preview', (req, res) => {
   const wctx = resolveWorkspace(req);
   let body = '';
   req.on('data', c => { body += c; });
-  req.on('end', () => {
+  req.on('end', async () => {
     let tmpPath = null;
     try {
       const opts = JSON.parse(body || '{}');
       const templateId = String(opts.templateId || 'none');
       const { srcPath, cleanup } = _mtgResolveSourceFile(opts, wctx);
       if (cleanup) tmpPath = srcPath;
-      const { spawnSync } = require('child_process');
       const templatesDir = path.join(GLOBAL_KNOWLEDGE_DIR, 'transcript-templates');
       const script = path.join(RENDER_SERVICE_DIR, 'transcript_template.py');
-      const run = spawnSync(venvPython(), [script, '--action', 'preview', '--source', srcPath, '--template-id', templateId, '--templates-dir', templatesDir],
+      const run = await spawnAsync(venvPython(), [script, '--action', 'preview', '--source', srcPath, '--template-id', templateId, '--templates-dir', templatesDir],
         { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' });
       let out;
       if (run.status === 0) { try { out = JSON.parse((run.stdout || '').trim()); } catch (e) { out = { ok: false, error: '解析輸出失敗' }; } }
@@ -1160,11 +1193,10 @@ apiRouter.post('/api/meeting/transcript-learn', (req, res) => {
       const opts = JSON.parse(body || '{}');
       const { srcPath, cleanup } = _mtgResolveSourceFile(opts, wctx);
       if (cleanup) tmpPath = srcPath;
-      const { spawnSync } = require('child_process');
       const templatesDir = path.join(GLOBAL_KNOWLEDGE_DIR, 'transcript-templates');
       const script = path.join(RENDER_SERVICE_DIR, 'transcript_template.py');
 
-      const extractRun = spawnSync(venvPython(), [script, '--action', 'extract', '--source', srcPath],
+      const extractRun = await spawnAsync(venvPython(), [script, '--action', 'extract', '--source', srcPath],
         { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' });
       if (extractRun.status !== 0) throw new Error((extractRun.stderr || '取出文字失敗').slice(-500));
       const extracted = JSON.parse((extractRun.stdout || '').trim());
@@ -1183,7 +1215,7 @@ apiRouter.post('/api/meeting/transcript-learn', (req, res) => {
       let finalId = id, n = 2;
       while (fs.existsSync(path.join(templatesDir, finalId + '.json'))) { finalId = id + '-' + n; n++; }
 
-      const validateRun = spawnSync(venvPython(), [script, '--action', 'validate', '--source', srcPath, '--template-json', JSON.stringify({ blockPattern: candidate.blockPattern }), '--templates-dir', templatesDir],
+      const validateRun = await spawnAsync(venvPython(), [script, '--action', 'validate', '--source', srcPath, '--template-json', JSON.stringify({ blockPattern: candidate.blockPattern }), '--templates-dir', templatesDir],
         { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' });
       let vout;
       if (validateRun.status === 0) { try { vout = JSON.parse((validateRun.stdout || '').trim()); } catch (e) { vout = { ok: false, error: '驗證輸出解析失敗' }; } }
@@ -1204,7 +1236,7 @@ apiRouter.post('/api/meeting/transcript-learn', (req, res) => {
       fs.mkdirSync(templatesDir, { recursive: true });
       fs.writeFileSync(path.join(templatesDir, finalId + '.json'), JSON.stringify(templateFile, null, 2), 'utf8');
 
-      const previewRun = spawnSync(venvPython(), [script, '--action', 'preview', '--source', srcPath, '--template-id', finalId, '--templates-dir', templatesDir],
+      const previewRun = await spawnAsync(venvPython(), [script, '--action', 'preview', '--source', srcPath, '--template-id', finalId, '--templates-dir', templatesDir],
         { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' });
       let preview = { ok: true, total: vout.total, matched: vout.matched, matchRate: vout.matchRate, rows: vout.rows, warnings: vout.warnings };
       if (previewRun.status === 0) { try { preview = JSON.parse((previewRun.stdout || '').trim()); } catch (e) {} }
@@ -2699,6 +2731,15 @@ apiRouter.delete('/api/chat/history/:sessionId/messages/:index', (req, res, ctx)
   });
 });
 
+// LAG-1a: 主線（event loop）延遲量測——Node 內建 perf_hooks，直方圖只在記憶體、不寫檔、不新增依賴。
+// 每 60 秒重置一次，所以 GET /api/diag/event-loop 回的是「近 60~120 秒」的數字。
+let _loopMon = null, _loopMonSince = Date.now();
+try {
+  _loopMon = require('perf_hooks').monitorEventLoopDelay({ resolution: 10 });
+  _loopMon.enable();
+  setInterval(() => { try { _loopMon.reset(); _loopMonSince = Date.now(); } catch (e) {} }, 60000).unref();
+} catch (e) { _loopMon = null; }
+
 const server = http.createServer((req, res) => {
   // CORS Headers — tightened from '*' to same-origin (the portal is same-origin only; a wildcard
   // let any website script the API). X-Portal-Token added for the optional token gate.
@@ -3584,7 +3625,7 @@ ${stylesTag}
     const wctx = resolveWorkspace(req);
     let body = '';
     req.on('data', c => { body += c; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const data = JSON.parse(body || '{}');
         const relPath = data.path;
@@ -3683,8 +3724,7 @@ ${stylesTag}
             const _tmpBase = path.join(wbCtx.docDir, '_wb_base_tmp.md');
             try {
               fs.writeFileSync(_tmpBase, wbCtx.oldMd || '', 'utf8');
-              const { spawnSync } = require('child_process');
-              const _wbRun = spawnSync(
+              const _wbRun = await spawnAsync(
                 venvPython(),
                 [_wbScript, _wbFileArg, _wbSrcFile, '--new', fullPath, '--base', _tmpBase],
                 { env: venvSpawnEnv(), timeout: 30000, encoding: 'utf8' }
@@ -4137,6 +4177,18 @@ ${stylesTag}
     res.end(JSON.stringify({ ok }));
     return;
   }
+  // LAG-1a: 唯讀診斷——主線延遲（毫秒）。p50/p99/max 愈大代表主線被霸佔、網頁愈卡。
+  if (pathname === '/api/diag/event-loop' && req.method === 'GET') {
+    const ms = (ns) => Math.round(ns / 1e4) / 100;
+    const h = _loopMon;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(h ? {
+      ok: true, unit: 'ms', windowSec: Math.round((Date.now() - _loopMonSince) / 1000), resolutionMs: 10,
+      samples: h.count, p50: ms(h.percentile(50)), p99: ms(h.percentile(99)), max: ms(h.max),
+      note: '含取樣解析度 10ms 的基準值；數字遠高於 10 才代表真的卡。每 60 秒重置。'
+    } : { ok: false, error: 'monitor unavailable' }));
+    return;
+  }
   // API: poll a single job's status/result (a reopened browser uses this to reattach + finish)
   if (pathname.startsWith('/api/jobs/') && req.method === 'GET') {
     const jobId = pathname.slice('/api/jobs/'.length);
@@ -4428,13 +4480,13 @@ ${stylesTag}
             // ① audio track → STT transcript (best-effort; a silent video simply has no transcript)
             try {
               const wav = path.join(dir, `${base}.audio.wav`);
-              vp.extractAudio(abs, wav);
+              await vp.extractAudioAsync(abs, wav);
               const r = await sttTranscribe({ audio: wav, lang: 'auto', model: 'medium', beamSize: 1 });
               a.transcript = (r && r.text) || '';
             } catch (e) { a.transcriptError = e.message || String(e); }
             // ② keyframes → images Hana can Read
             try {
-              const frames = vp.extractKeyframes(abs, dir, base, 6);
+              const frames = await vp.extractKeyframesAsync(abs, dir, base, 6);
               if (frames.length) a.frames = frames.map(_toRel);
             } catch (e) { a.framesError = e.message || String(e); }
             continue;
@@ -4450,8 +4502,7 @@ ${stylesTag}
             if (!convName) continue;   // .xls/.ppt/odt → no converter; leave M1 path-only injection
             try {
               const convDir = path.join(path.dirname(abs), path.basename(abs) + '.converted');
-              const { spawnSync } = require('child_process');
-              const cr = spawnSync(venvPython(),
+              const cr = await spawnAsync(venvPython(),
                 [path.join(RENDER_SERVICE_DIR, convName), '--import', abs, convDir],
                 { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8' });
               const mdAbs = path.join(convDir, 'doc.md');
@@ -6947,7 +6998,7 @@ ${stylesTag}
   if (docImgMatch && req.method === 'POST') {
     let body = '';
     req.on('data', d => { body += d; if (body.length > 30 * 1024 * 1024) req.destroy(); });   // 30MB cap
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const wctx = resolveWorkspace(req);
         const reg  = docRegistry.readRegistry(wctx.root);
@@ -7004,7 +7055,7 @@ ${stylesTag}
             if (fs.existsSync(_imgWbSc)) {
               const _srcFile = fs.existsSync(_srcDocx) ? _srcDocx : (fs.existsSync(_srcPptx) ? _srcPptx : null);
               if (_srcFile) {
-                const _wbRun = require('child_process').spawnSync(
+                const _wbRun = await spawnAsync(
                   venvPython(),
                   [_imgWbSc, _srcFile.endsWith('.pptx') ? '--pptx' : '--docx', _srcFile,
                    '--el-id', String(_imgElId), '--new-image', path.join(assetsDir, fname)],
@@ -7049,7 +7100,7 @@ ${stylesTag}
   if (docInplaceMatch && req.method === 'POST') {
     let body = '';
     req.on('data', d => { body += d; if (body.length > 10 * 1024 * 1024) req.destroy(); });
-    req.on('end', () => {
+    req.on('end', async () => {
       let _tmpEdits = null;
       try {
         const wctx = resolveWorkspace(req);
@@ -7074,7 +7125,7 @@ ${stylesTag}
         const oldSource = fs.readFileSync(srcFile);   // COW baseline for history
         _tmpEdits = path.join(docDir, '_inplace_edits_tmp.json');
         fs.writeFileSync(_tmpEdits, JSON.stringify(edits), 'utf8');
-        const run = require('child_process').spawnSync(
+        const run = await spawnAsync(
           venvPython(), [wbScript, isPptx ? '--pptx' : '--docx', srcFile, '--edits', _tmpEdits],
           { env: venvSpawnEnv(), timeout: 30000, encoding: 'utf8' }
         );
@@ -7117,7 +7168,7 @@ ${stylesTag}
   if (sheetWbMatch && req.method === 'POST') {
     let body = '';
     req.on('data', d => { body += d; if (body.length > 20 * 1024 * 1024) req.destroy(); });
-    req.on('end', () => {
+    req.on('end', async () => {
       let _tmpEdits = null, _tmpVals = null;
       try {
         const wctx = resolveWorkspace(req);
@@ -7139,10 +7190,9 @@ ${stylesTag}
         const wbScript = path.join(RENDER_SERVICE_DIR, 'xlsx-writeback.py');
         if (!fs.existsSync(wbScript)) { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'xlsx-writeback.py missing' })); }
         const oldSource = fs.readFileSync(srcXlsx);   // COW baseline for history snapshot
-        const { spawnSync } = require('child_process');
         _tmpEdits = path.join(docDir, '_sheet_edits_tmp.json');
         fs.writeFileSync(_tmpEdits, JSON.stringify({ changes }), 'utf8');
-        const run = spawnSync(venvPython(), [wbScript, '--edits', _tmpEdits, srcXlsx],
+        const run = await spawnAsync(venvPython(), [wbScript, '--edits', _tmpEdits, srcXlsx],
           { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' });
         let result;
         if (run.status === 0) {
@@ -7162,7 +7212,7 @@ ${stylesTag}
               fs.writeFileSync(_tmpVals, JSON.stringify(payload.values), 'utf8');
               convArgs.push('--values', _tmpVals);
             }
-            const cr = spawnSync(venvPython(), convArgs, { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8' });
+            const cr = await spawnAsync(venvPython(), convArgs, { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8' });
             result.mdRegenerated = cr.status === 0;
             if (cr.status !== 0) result.mdWarning = (cr.stderr || 'doc.md regen failed').slice(0, 200);
           } catch (re) { result.mdRegenerated = false; result.mdWarning = re.message; }
@@ -7192,7 +7242,7 @@ ${stylesTag}
   //   目前 source.xlsx mtime（供前端 pin baseMtime 做樂觀鎖）。
   const sheetRiskMatch = pathname.match(/^\/api\/documents\/([^/]+)\/sheet-risk$/);
   if (sheetRiskMatch && req.method === 'GET') {
-    try {
+    (async () => { try {
       const wctx = resolveWorkspace(req);
       const reg  = docRegistry.readRegistry(wctx.root);
       const doc  = reg.documents.find(d => d.id === sheetRiskMatch[1]);
@@ -7201,7 +7251,7 @@ ${stylesTag}
       const srcXlsx = path.join(docDir, 'source.xlsx');
       if (!fs.existsSync(srcXlsx)) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'source.xlsx not found' })); }
       const wbScript = path.join(RENDER_SERVICE_DIR, 'xlsx-writeback.py');
-      const run = require('child_process').spawnSync(venvPython(), [wbScript, '--detect', srcXlsx],
+      const run = await spawnAsync(venvPython(), [wbScript, '--detect', srcXlsx],
         { env: venvSpawnEnv(), timeout: 30000, encoding: 'utf8' });
       let out = { ok: false };
       if (run.status === 0) { try { out = JSON.parse((run.stdout || '').trim() || '{"ok":false}'); } catch (e) {} }
@@ -7212,7 +7262,8 @@ ${stylesTag}
     } catch (e) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: false, error: String((e && e.message) || e) }));
-    }
+    } })();
+    return;
   }
 
   // POST /api/documents/:id/source-image — DOC-P2D-02: replace one image binary in source.docx
@@ -7224,7 +7275,7 @@ ${stylesTag}
   // guessing by image count/position. READ-ONLY (extract_flow_anchors never mutates the docx).
   const docFlowAnchorsMatch = pathname.match(/^\/api\/documents\/([^/]+)\/flow-anchors$/);
   if (docFlowAnchorsMatch && req.method === 'GET') {
-    try {
+    (async () => { try {
       const wctx = resolveWorkspace(req);
       const reg  = docRegistry.readRegistry(wctx.root);
       const doc  = reg.documents.find(d => d.id === docFlowAnchorsMatch[1]);
@@ -7233,7 +7284,7 @@ ${stylesTag}
       const srcDocx = path.join(docDir, 'source.docx');
       if (!fs.existsSync(srcDocx)) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'source.docx not found' })); }
       const conv = path.join(RENDER_SERVICE_DIR, 'docx-convert.py');
-      const run = require('child_process').spawnSync(
+      const run = await spawnAsync(
         venvPython(), [conv, '--flow-anchors', srcDocx],
         { env: venvSpawnEnv(), timeout: 30000, encoding: 'utf8' }
       );
@@ -7244,7 +7295,8 @@ ${stylesTag}
     } catch (e) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: false, error: String((e && e.message) || e) }));
-    }
+    } })();
+    return;
   }
 
   // GET /api/documents/:id/preview-docx — browser-safe copy of source.docx for the 擬真 render surfaces.
@@ -7255,7 +7307,7 @@ ${stylesTag}
   // changes. Used by the preview modal / 全螢幕 / split / print fidelity fetches (docx only).
   const docPreviewDocxMatch = pathname.match(/^\/api\/documents\/([^/]+)\/preview-docx$/);
   if (docPreviewDocxMatch && req.method === 'GET') {
-    try {
+    (async () => { try {
       const wctx = resolveWorkspace(req);
       const reg  = docRegistry.readRegistry(wctx.root);
       const doc  = reg.documents.find(d => d.id === docPreviewDocxMatch[1]);
@@ -7269,7 +7321,7 @@ ${stylesTag}
       const fresh     = fs.existsSync(cacheDocx) && fs.statSync(cacheDocx).mtimeMs >= srcMtime;
       if (!fresh) {
         const conv = path.join(RENDER_SERVICE_DIR, 'docx-convert.py');
-        const run = require('child_process').spawnSync(
+        const run = await spawnAsync(
           venvPython(), [conv, '--browser-safe', srcDocx, cacheDocx],
           { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' }
         );
@@ -7292,14 +7344,15 @@ ${stylesTag}
     } catch (e) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: false, error: String((e && e.message) || e) }));
-    }
+    } })();
+    return;
   }
 
   const docSrcImgMatch = pathname.match(/^\/api\/documents\/([^/]+)\/source-image$/);
   if (docSrcImgMatch && req.method === 'POST') {
     let body = '';
     req.on('data', d => { body += d; if (body.length > 30 * 1024 * 1024) req.destroy(); });
-    req.on('end', () => {
+    req.on('end', async () => {
       let _tmpImg = null;
       try {
         const wctx = resolveWorkspace(req);
@@ -7323,7 +7376,7 @@ ${stylesTag}
         fs.writeFileSync(_tmpImg, Buffer.from(m[2], 'base64'));
         const isPptx = srcFile.endsWith('.pptx');
         const elId   = isPptx ? (docPrId.includes('/') ? docPrId : docPrId + '/image') : docPrId;
-        const run = require('child_process').spawnSync(
+        const run = await spawnAsync(
           venvPython(), [imgWb, isPptx ? '--pptx' : '--docx', srcFile, '--el-id', elId, '--new-image', _tmpImg],
           { env: venvSpawnEnv(), timeout: 30000, encoding: 'utf8' }
         );
@@ -7457,7 +7510,7 @@ ${stylesTag}
   const docRefreshMatch = pathname.match(/^\/api\/documents\/([^/]+)\/refresh-from-source$/);
   if (docRefreshMatch && req.method === 'POST') {
     req.on('data', () => {});
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const wctx = resolveWorkspace(req);
         const reg  = docRegistry.readRegistry(wctx.root);
@@ -7488,7 +7541,7 @@ ${stylesTag}
         const oldSource = fs.readFileSync(srcPath);   // COW baseline for history snapshot
         // 重跑轉檔器重生 doc.md。--source 帶原始真身相對路徑（僅寫進 frontmatter 顯示用，不 re-copy）。
         const convArgs = [convScript, '--import', srcPath, docDir, '--source', doc.sourcePath || spec.src];
-        const cr = require('child_process').spawnSync(venvPython(), convArgs, { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8' });
+        const cr = await spawnAsync(venvPython(), convArgs, { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8' });
         if (cr.status !== 0) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ ok: false, error: (cr.stderr || 'doc.md 重生失敗').slice(0, 300) }));
@@ -7712,7 +7765,7 @@ ${stylesTag}
         try {
           fs.writeFileSync(tmpPdf, pdfBuffer);
           const metaScript = path.join(RENDER_SERVICE_DIR, 'pdf-metadata.py');
-          const mr = require('child_process').spawnSync(venvPython(),
+          const mr = await spawnAsync(venvPython(),
             [metaScript, tmpPdf, '--title', titleName, '--author', 'Hana 特助辦公室 (Hana Assistant Office)'],
             { env: venvSpawnEnv(), timeout: 30000, encoding: 'utf8' });
           if (mr.status === 0) {
@@ -7789,7 +7842,7 @@ ${stylesTag}
         const outName = safeTitle + '.fidelity.docx';
         const outPath = path.join(exportsDir, outName);
 
-        const run = require('child_process').spawnSync(
+        const run = await spawnAsync(
           venvPython(), [bake, '--docx', fullSrc, '--out', outPath, '--manifest', manifestPath],
           { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
         );
@@ -7809,7 +7862,7 @@ ${stylesTag}
         const inserted = Array.isArray(report.inserted) ? report.inserted.length : 0;
         const replaced = Array.isArray(report.replaced) ? report.replaced.length : 0;
         if (inserted > 0 && replaced === 0) {
-          const run2 = require('child_process').spawnSync(
+          const run2 = await spawnAsync(
             venvPython(), [bake, '--docx', fullSrc, '--in-place', '--manifest', manifestPath],
             { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
           );
@@ -7839,7 +7892,7 @@ ${stylesTag}
             } else {
               try {
                 const oldSource = fs.readFileSync(fullSrc);   // COW baseline BEFORE overwrite
-                const run3 = require('child_process').spawnSync(
+                const run3 = await spawnAsync(
                   venvPython(), [bake, '--docx', fullSrc, '--in-place', '--manifest', manifestPath],
                   { env: venvSpawnEnv(), timeout: 120000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
                 );
@@ -7969,7 +8022,7 @@ ${stylesTag}
         req.destroy();
       }
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       if (tooBig) return;
       try {
         const { spawn } = require('child_process');
@@ -8038,10 +8091,9 @@ ${stylesTag}
 
         // MTGT-5: docx/txt 走純文字樣板解析，同步完成（無 STT，很快），不需背景 child process。
         if (kind === 'document') {
-          const { spawnSync } = require('child_process');
           const templatesDir = path.join(GLOBAL_KNOWLEDGE_DIR, 'transcript-templates');
           const script = path.join(RENDER_SERVICE_DIR, 'transcript_template.py');
-          const run = spawnSync(venvPython(), [script, '--action', 'import-text', '--source', sourcePath, '--template-id', templateId, '--templates-dir', templatesDir],
+          const run = await spawnAsync(venvPython(), [script, '--action', 'import-text', '--source', sourcePath, '--template-id', templateId, '--templates-dir', templatesDir],
             { env: venvSpawnEnv(), timeout: 60000, encoding: 'utf8' });
           let result;
           if (run.status === 0) { try { result = JSON.parse((run.stdout || '').trim()); } catch (e) { result = { ok: false, error: '解析輸出失敗' }; } }
@@ -8509,15 +8561,14 @@ ${stylesTag}
     const wctx = resolveWorkspace(req);
     const meetingId = mtgHistMatch[1];
     const meetingsDir = path.join(wctx.harnessDir, 'runtime', 'meetings');
-    try {
-      const { spawnSync } = require('child_process');
-      const r = spawnSync('git', ['log', '--pretty=format:%H|%ai|%s', '--all', '--', meetingId + '/'], { cwd: meetingsDir });
+    (async () => { try {
+      const r = await spawnAsync('git', ['log', '--pretty=format:%H|%ai|%s', '--all', '--', meetingId + '/'], { cwd: meetingsDir });
       const lines = (r.stdout || '').toString().split('\n').filter(Boolean);
       const commits = lines.map(l => { const [hash, date, ...msg] = l.split('|'); return { hash, date, message: msg.join('|') }; });
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ commits }));
     } catch (e) {
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ commits: [] }));
-    }
+    } })();
     return;
   }
 
@@ -8527,15 +8578,14 @@ ${stylesTag}
     const wctx = resolveWorkspace(req);
     const commit = (parsedUrl.query.commit || '').toString().replace(/[^a-f0-9]/gi, '');
     const meetingsDir = path.join(wctx.harnessDir, 'runtime', 'meetings');
-    try {
-      const { spawnSync } = require('child_process');
+    (async () => { try {
       const args = commit ? ['show', '--stat', '-p', commit] : ['show', 'HEAD'];
-      const r = spawnSync('git', args, { cwd: meetingsDir });
+      const r = await spawnAsync('git', args, { cwd: meetingsDir });
       const diff = (r.stdout || '').toString();
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ diff }));
     } catch (e) {
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ diff: '' }));
-    }
+    } })();
     return;
   }
 
@@ -9216,16 +9266,17 @@ function _sttFile(audioPath, lang, prompt) {
 }
 // F5 helper: text → edge-tts mp3 → ffmpeg ogg/opus (Telegram voice notes require OGG-Opus). Returns
 // the ogg path (caller deletes it) or null on failure (best-effort: text reply still goes out).
-function _ttsToOgg(text) {
-  return new Promise((resolve) => {
+async function _ttsToOgg(text) {
+  return new Promise(async (resolve) => {
     try {
-      const { execFileSync } = require('child_process');
       const vc = loadVoiceConfig(HARNESS_HOME);   // { voice, rate } matching the browser config
       const base = path.join(os.tmpdir(), 'hana_tgv_' + Date.now() + '_' + Math.random().toString(36).slice(2));
       const txt = base + '.txt', mp3 = base + '.mp3', ogg = base + '.ogg';
       fs.writeFileSync(txt, text, 'utf8');   // -f reads from file → no shell escaping issues
-      execFileSync(venvPython(), ['-m', 'edge_tts', '-f', txt, '-v', vc.voice, '--rate', vc.rate, '--write-media', mp3], { timeout: 60000, stdio: 'pipe' });
-      execFileSync('ffmpeg', ['-y', '-i', mp3, '-c:a', 'libopus', '-b:a', '32k', ogg], { timeout: 60000, stdio: 'pipe' });
+      const _r1 = await spawnAsync(venvPython(), ['-m', 'edge_tts', '-f', txt, '-v', vc.voice, '--rate', vc.rate, '--write-media', mp3], { timeout: 60000 });
+      if (_r1.error || _r1.status !== 0) throw (_r1.error || new Error('edge_tts exit ' + _r1.status));
+      const _r2 = await spawnAsync('ffmpeg', ['-y', '-i', mp3, '-c:a', 'libopus', '-b:a', '32k', ogg], { timeout: 60000 });
+      if (_r2.error || _r2.status !== 0) throw (_r2.error || new Error('ffmpeg exit ' + _r2.status));
       try { fs.unlinkSync(txt); } catch (e) {}
       try { fs.unlinkSync(mp3); } catch (e) {}
       resolve(fs.existsSync(ogg) ? ogg : null);
@@ -10324,12 +10375,13 @@ function detectRateLimit(provider, output, logText) {
     let s = String(raw).replace(/\(.*?\)/g, '').replace(/(\d+)(st|nd|rd|th)/gi, '$1').trim();
     let d = new Date(s);
     if (isNaN(d.getTime())) {
-      const tm = s.match(/^(\d{1,2}):(\d{2})\s*([ap]m)?/i);
-      if (tm) {
+      // 分鐘可省略：Claude 整點時寫「resets 4am」（無冒號），但至少要有「:分」或 am/pm 其一，免得誤吃單獨數字
+      const tm = s.match(/^(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\b/i);
+      if (tm && (tm[2] !== undefined || tm[3])) {
         d = new Date(); let h = +tm[1];
         if (tm[3] && /pm/i.test(tm[3]) && h < 12) h += 12;
         if (tm[3] && /am/i.test(tm[3]) && h === 12) h = 0;
-        d.setHours(h, +tm[2], 0, 0);
+        d.setHours(h, +(tm[2] || 0), 0, 0);
         if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
       }
     }
@@ -10594,30 +10646,32 @@ function saveChatPending(ctx, trace) {
 
 // X2: throttled (>=30s apart) checkpoint during a long-running CLI turn — called from each
 // provider's stdout/onData handler with the accumulated partial output so far.
+// LAG-1b: partialText 可傳「函式」——先過 30 秒節流，真的要存檔時才呼叫它取文字，
+// 避免每收一小段輸出就把整份輸出重新解析／清理一遍（主線被霸佔、網頁卡頓的主因）。
 function checkpointChatSession(ctx, partialText, toolName) {
   const now = Date.now();
   if (ctx._lastCheckpointAt && now - ctx._lastCheckpointAt < 30000) return;
   ctx._lastCheckpointAt = now;
+  if (typeof partialText === 'function') { try { partialText = partialText(); } catch (e) { partialText = ''; } }
   const trace = [{ toolName, args: {}, resultPreview: cleanCliOutput(partialText || '').slice(0, 500) }];
   ctx._lastCheckpointTrace = trace;
   saveChatPending(ctx, trace);
 }
 
 // G10/W3: ensure runtime/meetings is a local git repo (audit trail, no remote, never push).
-function ensureMeetingsGit(meetingsDir) {
+async function ensureMeetingsGit(meetingsDir) {
   try {
     fs.mkdirSync(meetingsDir, { recursive: true });
     if (!fs.existsSync(path.join(meetingsDir, '.git'))) {
-      const { spawnSync } = require('child_process');
       const gitEnv = Object.assign({}, process.env, {
         GIT_AUTHOR_NAME: 'Hana', GIT_AUTHOR_EMAIL: 'hana@harness',
         GIT_COMMITTER_NAME: 'Hana', GIT_COMMITTER_EMAIL: 'hana@harness',
       });
-      spawnSync('git', ['init'], { cwd: meetingsDir, env: gitEnv });
+      await spawnAsync('git', ['init'], { cwd: meetingsDir, env: gitEnv });
       // Write .gitignore to exclude audio files (large, not useful in diff)
       fs.writeFileSync(path.join(meetingsDir, '.gitignore'), '*.wav\n*.opus\n*.mp3\nSTOP\n', 'utf8');
-      spawnSync('git', ['add', '-A'], { cwd: meetingsDir, env: gitEnv });
-      spawnSync('git', ['commit', '-m', 'init meetings audit repo'], { cwd: meetingsDir, env: gitEnv });
+      await spawnAsync('git', ['add', '-A'], { cwd: meetingsDir, env: gitEnv });
+      await spawnAsync('git', ['commit', '-m', 'init meetings audit repo'], { cwd: meetingsDir, env: gitEnv });
     }
   } catch (e) { console.warn('[Meeting] ensureMeetingsGit error:', e.message.slice(0, 200)); }
 }
@@ -10626,20 +10680,26 @@ function ensureMeetingsGit(meetingsDir) {
 // meetingsDir = <workspace>/.harness/runtime/meetings (the repo root)
 // action      = e.g. 'started', 'stopped', 'diarized', 'summary edited', 'removed'
 // actor       = 'Hana' or '老闆'
+// LAG-2：改成非同步＋串接佇列（git add -A 在大型稽核庫可跑數秒，原本會凍住整台伺服器；多筆提交排隊以免搶 index.lock）。
+// 呼叫端都是「提交後不看結果」的稽核動作，故保持 fire-and-forget（回傳 Promise 但沒人需要等）。
+let _mtgGitChain = Promise.resolve();
 function meetingGitCommit(meetingsDir, meetingId, action, actor) {
+  _mtgGitChain = _mtgGitChain.then(() => _meetingGitCommitNow(meetingsDir, meetingId, action, actor)).catch(() => {});
+  return _mtgGitChain;
+}
+async function _meetingGitCommitNow(meetingsDir, meetingId, action, actor) {
   try {
-    ensureMeetingsGit(meetingsDir);
-    const { spawnSync } = require('child_process');
+    await ensureMeetingsGit(meetingsDir);
     const gitEnv = Object.assign({}, process.env, {
       GIT_AUTHOR_NAME: actor || 'Hana', GIT_AUTHOR_EMAIL: 'hana@harness',
       GIT_COMMITTER_NAME: actor || 'Hana', GIT_COMMITTER_EMAIL: 'hana@harness',
     });
-    // timeout: a hung local git (e.g. a stale index.lock) must NOT freeze the event loop forever.
-    traceSync('git add [' + meetingId + ']', () => spawnSync('git', ['add', '-A'], { cwd: meetingsDir, env: gitEnv, timeout: 20000 }));
+    // timeout: a hung local git (e.g. a stale index.lock) must not hang the queue forever.
+    await spawnAsync('git', ['add', '-A'], { cwd: meetingsDir, env: gitEnv, timeout: 20000 });
     const msg = meetingId + ': ' + action + ' by ' + (actor || 'Hana');
-    const r = traceSync('git commit [' + meetingId + ']', () => spawnSync('git', ['commit', '-m', msg], { cwd: meetingsDir, env: gitEnv, timeout: 20000 }));
+    const r = await spawnAsync('git', ['commit', '-m', msg], { cwd: meetingsDir, env: gitEnv, timeout: 20000 });
     if (r.status !== 0) {
-      const errStr = ((r.stderr || Buffer.from(''))).toString();
+      const errStr = ((r.stderr || '')).toString() + ((r.stdout || '')).toString();
       if (!errStr.includes('nothing to commit') && !errStr.includes('nothing added to commit')) {
         console.warn('[Meeting] git commit warn:', errStr.slice(0, 300));
       }
@@ -13727,7 +13787,15 @@ function chatViaGemini(ctx, attempt) {
     const { answer, thinking } = ctx.memoryIntent ? { answer: replyText, thinking: '' } : splitGeminiReply(replyText);
     respondChat(ctx, answer, geminiTrace(errMessage ? 1 : 0), Object.assign({}, thinking ? { thinking } : null, interruptedMeta));
   };
-  ptyProcess.onData((d) => { allOutput += d; lastOutputTime = Date.now(); ctx.liveOutput = cleanAnsi(allOutput); checkpointChatSession(ctx, ctx.liveOutput, 'gemini_cli_execution'); });
+  // LAG-1b: liveOutput 唯一讀者是 GET /api/jobs/:id（輪詢時才讀）→ 改成「讀取時才算」（getter，依長度快取），
+  // 不再每段輸出整份 cleanAnsi；讀者看到的永遠是當下最新內容。
+  let _liveCache = '', _liveCacheLen = -1;
+  Object.defineProperty(ctx, 'liveOutput', {
+    configurable: true, enumerable: true,
+    get() { if (_liveCacheLen !== allOutput.length) { _liveCache = cleanAnsi(allOutput); _liveCacheLen = allOutput.length; } return _liveCache; },
+    set(v) { _liveCache = v; _liveCacheLen = allOutput.length; }
+  });
+  ptyProcess.onData((d) => { allOutput += d; lastOutputTime = Date.now(); checkpointChatSession(ctx, () => ctx.liveOutput, 'gemini_cli_execution'); });
   ptyProcess.onExit(({ exitCode }) => { processExited = true; finish(exitCode !== 0 ? `Exit code: ${exitCode}` : null); });
   ptyProcess.on('error', (err) => finish(`PTY error: ${err.message}`));
   // Idle cutoff is only a safety net for a hung agy — the REAL completion signal is onExit.
@@ -13765,7 +13833,7 @@ function chatViaClaude(ctx) {
   const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Claude timeout (60m) — killing process'); try { child.kill('SIGINT'); } catch (e) {} } }, 3600000);
   // Browser disconnect → detach (job survives); only explicit abort kills.
   ctx.res.on('close', () => { ctx.detached = true; });
-  child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, usageTracker.extractClaudePartialText(stdoutData), 'claude_cli_execution'); });
+  child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, () => usageTracker.extractClaudePartialText(stdoutData), 'claude_cli_execution'); });
   child.stderr.on('data', (d) => stderrData += d.toString());
   child.on('close', (code) => {
     processExited = true; clearTimeout(absTimeout);

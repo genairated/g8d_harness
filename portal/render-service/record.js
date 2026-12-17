@@ -6,7 +6,16 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execSync } = require('child_process');
+const { execSync, exec: execCb } = require('child_process');
+// LAG-2：非同步 exec（shell 字串版），行為對齊 execSync：非 0 結束碼／逾時 → reject，錯誤物件帶 stderr。
+function execAsync(cmd, opts) {
+  return new Promise((resolve, reject) => {
+    execCb(cmd, Object.assign({ windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, opts || {}), (err, stdout, stderr) => {
+      if (err) { err.stderr = stderr; return reject(err); }
+      resolve(stdout);
+    });
+  });
+}
 const { slidesToSegments } = require('./screenshot');
 const { transcriptsToWavs } = require('./tts');           // offline SAPI fallback
 const { transcriptsToAudio } = require('./tts-edge');     // online neural (matches browser voice-config)
@@ -17,9 +26,9 @@ function ffmpegAvailable() {
 }
 
 // Real media duration (seconds) via ffprobe; used to cut each clip tight + time VTT cues.
-function probeDuration(file) {
+async function probeDuration(file) {
   try {
-    const out = execSync(`ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "${file}"`, { stdio: 'pipe' }).toString().trim();
+    const out = String(await execAsync(`ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "${file}"`)).trim();
     const d = parseFloat(out);
     return (isFinite(d) && d > 0) ? d : 3;
   } catch (_) { return 3; }
@@ -125,22 +134,22 @@ async function recordDeck(deckUrl, outputPath, opts = {}) {
       const pauseSec = (segs[i].pauseMs || 0) / 1000;
 
       if (wav && fs.existsSync(wav)) {
-        const dur = probeDuration(wav) + 0.4 + pauseSec; // small tail so the last word isn't clipped
+        const dur = (await probeDuration(wav)) + 0.4 + pauseSec; // small tail so the last word isn't clipped
         durations.push(dur);
-        execSync(
+        await execAsync(
           `ffmpeg -y -loop 1 -framerate 2 -i "${pngPath}" -i "${wav}" ` +
           `-c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p ` +
           `-af apad -c:a aac -b:a 128k -ar 44100 -ac 1 -t ${dur.toFixed(3)} "${clipPath}"`,
-          { timeout: 180000, stdio: 'pipe' }
+          { timeout: 180000 }
         );
       } else {
         // no narration: legacy slides hold silentSlideSecs; a silent cue holds its pause (min 1s)
         const dur = segs[i].cue >= 0 ? Math.max(1, pauseSec) : silentSlideSecs;
         durations.push(dur);
-        execSync(
+        await execAsync(
           `ffmpeg -y -loop 1 -framerate 2 -i "${pngPath}" -f lavfi -i anullsrc=r=44100:cl=mono ` +
           `-c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -t ${dur.toFixed(3)} "${clipPath}"`,
-          { timeout: 60000, stdio: 'pipe' }
+          { timeout: 60000 }
         );
       }
       clipPaths.push(clipPath);
@@ -154,9 +163,9 @@ async function recordDeck(deckUrl, outputPath, opts = {}) {
 
     const absOut = path.resolve(outputPath);
     fs.mkdirSync(path.dirname(absOut), { recursive: true });
-    execSync(
+    await execAsync(
       `ffmpeg -y -f concat -safe 0 -i "${concatList}" -c copy "${absOut}"`,
-      { timeout: 600000, stdio: 'pipe' }
+      { timeout: 600000 }
     );
 
     // 5. WebVTT captions timed to each slide's clip duration (online-player support)

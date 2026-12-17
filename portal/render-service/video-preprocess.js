@@ -10,7 +10,14 @@
 // deleted (DELETE /api/chat/history/:id rmSync's the whole folder). We never write elsewhere.
 const path = require('path');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
+
+// LAG-2：非同步版（不佔住伺服器主線）。行為與下方同步版一致，同步版保留給既有呼叫端／測試。
+function _execFileAsync(cmd, args, opts) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, Object.assign({ windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, opts || {}), (err, stdout) => err ? reject(err) : resolve(stdout));
+  });
+}
 
 // Both ffmpeg AND ffprobe must exist — we use ffprobe for duration-based keyframe spacing.
 function ffmpegAvailable() {
@@ -73,4 +80,46 @@ function extractKeyframes(videoPath, outDir, prefix, maxFrames) {
   return frames;
 }
 
-module.exports = { ffmpegAvailable, probeDuration, extractAudio, extractKeyframes };
+async function probeDurationAsync(file) {
+  try {
+    const out = String(await _execFileAsync('ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file])).trim();
+    const d = parseFloat(out);
+    return (isFinite(d) && d > 0) ? d : 0;
+  } catch (_) { return 0; }
+}
+
+async function extractAudioAsync(videoPath, outWavPath) {
+  await _execFileAsync('ffmpeg',
+    ['-y', '-i', videoPath, '-vn', '-ac', '1', '-ar', '16000', '-f', 'wav', outWavPath],
+    { timeout: 180000 });
+  if (!fs.existsSync(outWavPath) || fs.statSync(outWavPath).size < 128) {
+    throw new Error('no audio track');
+  }
+  return outWavPath;
+}
+
+async function extractKeyframesAsync(videoPath, outDir, prefix, maxFrames) {
+  const n = Math.max(1, Math.min(maxFrames || 6, 12));
+  fs.mkdirSync(outDir, { recursive: true });
+  const dur = await probeDurationAsync(videoPath);
+  const frames = [];
+  const stamps = [];
+  if (dur > 0) {
+    for (let i = 0; i < n; i++) stamps.push(dur * (i + 1) / (n + 1));
+  } else {
+    stamps.push(1);
+  }
+  for (let i = 0; i < stamps.length; i++) {
+    const outPath = path.join(outDir, `${prefix}_frame${i + 1}.jpg`);
+    try {
+      await _execFileAsync('ffmpeg',
+        ['-y', '-ss', String(stamps[i].toFixed(2)), '-i', videoPath, '-frames:v', '1', '-q:v', '2', outPath],
+        { timeout: 60000 });
+      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 0) frames.push(outPath);
+    } catch (_) { /* skip this frame, keep the rest */ }
+  }
+  return frames;
+}
+
+module.exports = { ffmpegAvailable, probeDuration, extractAudio, extractKeyframes, probeDurationAsync, extractAudioAsync, extractKeyframesAsync };

@@ -2,7 +2,17 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execSync } = require('child_process');
+const { exec: execFile_ } = require('child_process');
+// LAG-2：非同步 exec（shell 字串版），行為對齊 execSync：非 0 結束碼／逾時 → reject，錯誤物件帶 stderr。
+function execAsync(cmd, opts) {
+  return new Promise((resolve, reject) => {
+    execFile_(cmd, Object.assign({ windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, opts || {}), (err, stdout, stderr) => {
+      if (err) { err.stderr = stderr; return reject(err); }
+      resolve(stdout);
+    });
+  });
+}
+
 
 // Convert one text string to a WAV file using Windows SAPI (offline, Yating voice).
 // rate: SAPI scale -10..10; 2 ≈ browser 1.2× speed.
@@ -34,7 +44,7 @@ if ($yating) { $synth.SelectVoice($yating) }`;
   const tmpScript = path.join(os.tmpdir(), `hana_tts_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`);
   fs.writeFileSync(tmpScript, scriptContent, 'utf8');
   try {
-    execSync(`pwsh -NoProfile -File "${tmpScript}"`, { timeout: 120000, stdio: 'pipe' });
+    await execAsync(`pwsh -NoProfile -File "${tmpScript}"`, { timeout: 120000 });
   } catch (e) {
     const detail = e.stderr ? e.stderr.toString().trim() : e.message;
     throw new Error(`TTS 生成失敗：${detail}`);
