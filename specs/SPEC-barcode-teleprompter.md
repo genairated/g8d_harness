@@ -134,7 +134,7 @@
 - 截圖：`.harness/uidesign/screenshots/bt-1～4-light.png`、`bt-1～3-dark.png`（播放視窗顏色跟講稿設定走，不分深淺）。
 - 同步補齊工作區色票的深色組（`colorsDark`），並把淺色主色調深一階，讓白字按鈕過對比度。
 - **設計稿未含 D9／D10**：hover 複製鈕與小型提詞視窗是設計稿確認後才加的需求，實作以本規格文字為準（視覺沿用設計稿元件的配色字級）。
-- 產生腳本：`_tmp/bt-design/scripts/build.js`（重跑即可更新元件與畫面）。
+- 產生腳本：當時的一次性產生腳本已隨暫存區清理刪除；設計稿成品已存在 UI 設計系統內，日後改版直接在設計系統修改。
 
 ## 10. BT1 實作落差與備註（2026-11-28，待 Deploy）
 - **檔案**：後端 `portal/barcodes.js`；API 掛在 `portal/server.js`（`/api/barcodes`、`CHAT_CONTEXT_PROVIDERS.barcodes`、`DEFAULT_NAV.barcodes`、目錄登錄 kind `barcodes`）；前端 `portal/views/barcodes.js`＋純函式 `portal/views/barcode-encode.js`（CODE39 編碼、驗證、QR 轉 SVG、CSV）；QR 函式庫 `portal/vendor/qrcode-generator.mjs`（qrcode-generator 2.0.4、MIT，授權說明 `.LICENSE.txt`，離線可用，UTF-8 編碼由呼叫端設定）；側欄項目＋「前往」對照在 `portal/index.html`；設定頁開關在 `views/settings.js` 的 `NAV_ITEMS`（預設開啟）。

@@ -46,3 +46,8 @@ portal/scratch/
 /runtime/
 # machine-specific backup copy
 harness.json.bak
+
+# 本機暫存與測試產物（含客戶資料複本），永不公開
+_tmp/
+# Claude Code 本機設定
+.claude/
