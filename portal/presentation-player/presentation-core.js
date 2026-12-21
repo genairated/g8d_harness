@@ -70,7 +70,12 @@
         '<h2>逐字稿</h2><div class="transcript" id="transcriptText"></div>' +
       '</aside>' +
       '<div class="overlay" id="initOverlay">' +
-        '<button id="btnStartPlay">開始播放</button>' +
+        // 開場兩個入口並排：遮罩蓋住了下方 ⛶，所以「全螢幕播放」必須在遮罩上就能直接選
+        // （點擊當下請求全螢幕＝符合瀏覽器「須使用者手勢」的限制）。
+        '<div class="overlay-actions">' +
+          '<button id="btnStartPlay" title="在目前視窗播放">▶ 開始播放</button>' +
+          '<button id="btnStartFullscreen" class="primary" title="全螢幕＋語音播放">⛶ 全螢幕播放</button>' +
+        '</div>' +
         '<div class="meta">' + subtitle + '</div>' +
       '</div>';
     viewport.insertAdjacentHTML('beforeend', shellHTML);
@@ -668,9 +673,26 @@
       if (inIframeMode() && typeof window.parent.isPresentationFullscreen === 'function') return window.parent.isPresentationFullscreen();
       return !!document.fullscreenElement;
     }
+    // 回傳 Promise<boolean>：最後是否真的進了全螢幕（被瀏覽器拒絕／不支援 → false）。
+    // iframe 模式由外層托管、外層函式不回傳結果，改聽外層 document 的 fullscreenchange／error（逾時兜底）。
     function requestFS() {
-      if (inIframeMode() && typeof window.parent.presentationEnterFullscreen === 'function') { window.parent.presentationEnterFullscreen(); return; }
-      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
+      return new Promise(function (resolve) {
+        var settled = false;
+        function settle() { if (settled) return; settled = true; resolve(isFullscreenActive()); }
+        try {
+          if (inIframeMode() && typeof window.parent.presentationEnterFullscreen === 'function') {
+            var pd = window.parent.document;
+            var once = function () { pd.removeEventListener('fullscreenchange', once); pd.removeEventListener('fullscreenerror', once); setTimeout(settle, 0); };
+            pd.addEventListener('fullscreenchange', once); pd.addEventListener('fullscreenerror', once);
+            setTimeout(settle, 2500);
+            window.parent.presentationEnterFullscreen();
+            return;
+          }
+          var el = document.documentElement;
+          if (el.requestFullscreen) { el.requestFullscreen().then(settle, settle); return; }
+        } catch (e) {}
+        settle();
+      });
     }
     function exitFS() {
       if (inIframeMode() && typeof window.parent.presentationExitFullscreen === 'function') { window.parent.presentationExitFullscreen(); return; }
@@ -690,8 +712,16 @@
       document.body.classList.add('presentation-mode');
       audioUnlocked = true;
       initOverlay.classList.add('hidden');
-      if (!isFullscreenActive()) requestFS();
+      if (!isFullscreenActive()) {
+        // 瀏覽器拒絕全螢幕時退回一般播放：保留朗讀，但把控制列還回來，不卡在「隱藏控制列卻不是全螢幕」。
+        requestFS().then(function (ok) { if (!ok && isPresentationMode && !isFullscreenActive()) fallbackToWindowedPlay(); });
+      }
       speakCurrentSlide();
+      setTimeout(adjustScale, 100);
+    }
+    function fallbackToWindowedPlay() {
+      isPresentationMode = false;
+      document.body.classList.remove('presentation-mode');
       setTimeout(adjustScale, 100);
     }
     function exitPresentationMode() {
@@ -731,6 +761,7 @@
     document.getElementById('btnStopSpeech').addEventListener('click', stopSpeech);
     document.getElementById('drawerToggleBtn').addEventListener('click', toggleTranscriptDrawer);
     document.getElementById('btnStartPlay').addEventListener('click', unlockAudioAndStart);
+    document.getElementById('btnStartFullscreen').addEventListener('click', enterPresentationMode);
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); nextSlide(); }

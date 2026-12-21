@@ -81,9 +81,9 @@ deck 只需提供以下骨架，其餘外殼（progress / timer / footer 控制�
 | 進度/計時 | 頂部 progress bar；autoplay 倒數 timer bar |
 | TTS | `data-transcript` → `speechSynthesis`；預設語音挑選優先序 `Microsoft Yating → Yating → zh-TW → zh → 第一個`；速度預設 1.2 |
 | 自動換頁 | 有語音時靠朗讀 `onend` 推進；無語音時用倒數計時 |
-| 全螢幕 / 簡報模式 | `全螢幕播放` 進入沉浸模式（隱藏面板、自動朗讀） |
+| 全螢幕 / 簡報模式 | `全螢幕播放` 進入沉浸模式（隱藏面板、自動朗讀）；瀏覽器拒絕全螢幕（或不支援）時自動退回一般播放——照常朗讀、控制列還原，不會卡在「控制列隱藏但不是全螢幕」 |
 | 逐字稿抽屜 | 右側 drawer 顯示當前頁 `data-transcript` |
-| 開始遮罩 | 首次需使用者點「開始播放」解鎖音訊（瀏覽器 autoplay 政策） |
+| 開始遮罩 | 首次需使用者點擊解鎖音訊（瀏覽器 autoplay 政策）；遮罩上並排兩個入口：`#btnStartPlay`「▶ 開始播放」（視窗內播放）與 `#btnStartFullscreen`「⛶ 全螢幕播放」（點擊當下請求全螢幕＋朗讀）。遮罩會蓋住下方 ⛶，所以全螢幕入口必須在遮罩上 |
 
 冪等：`#viewport[data-core-init]` 防重複初始化。
 
@@ -112,7 +112,8 @@ block deck 的 `.slide` 節點完全符合本 SPEC §3 的 deck 合約，present
 
 ## 7. 已知約束 / 待辦
 
-- **瀏覽器 autoplay**：`speechSynthesis` 需使用者手勢後才出聲 → 用「開始播放」遮罩解鎖；沉浸/簡報模式按鈕本身即手勢。
+- **瀏覽器 autoplay**：`speechSynthesis` 需使用者手勢後才出聲 → 用開場遮罩（開始播放／全螢幕播放）解鎖；沉浸/簡報模式按鈕本身即手勢。
+- **全螢幕只能在使用者點擊當下請求**：deck 若要在開場前插入內容（如片頭影片），應在 capture 階段攔 `#btnStartPlay`／`#btnStartFullscreen`／`#fullscreenBtn`，並在同一次點擊內請求全螢幕，結束後呼叫 `window.__hanaEnterPresentationMode()` 交還引擎（已全螢幕就不會再請求）。範例：`presentations-v4/hana-v4-intro-mp4.html` 末段。
 - **每瀏覽器預設語音**：`hana-overlay.js` 目前只 POST 寫入 voice-config，缺 GET 載入「Edge 等瀏覽器的已存預設語音」→ 全新分頁會用瀏覽器預設音。屬語音「對不對」非「有沒有」，列待補。
 - **遷移**：ep1 已轉為本架構（試刀）。ep2–ep8 仍各自內嵌引擎，後續可逐一瘦身改用 core。新簡報一律照本 SPEC。
 - **PRES-CUE 的 deck 要放在 `presentations/` 目錄底下**才會被 `/raw` 注入 hana-overlay（頭像）；`portal/presentation-player/examples/cue-demo.html` 在平台目錄裡，直接開沒有頭像，這是注入條件（路徑含 `presentations`）的既有行為、不影響 cue 本身。
@@ -176,3 +177,4 @@ block deck 的 `.slide` 節點完全符合本 SPEC §3 的 deck 合約，present
 | 2026-06-19 | v1.0 | 老闆 + Hana(Claude) | 初版。從 ep2 proven 引擎抽出 `presentation-core.js`+`.css` 注入式共享模組；定義 deck 合約；ep1-v2 轉為本架構試刀。 |
 | 2026-07-01 | v1.1 | 老闆 + Hana(Claude) | 修「下一集」跳轉黑屏：`presentation-core.js` 新增 `currentDeckDir()` 從 `?path=` 反推目錄，取代寫死的 `'presentations/'` 前綴，讓同一套引擎正確服務 v1（`presentations/`）與 v2（`presentations-v2/`）。順帶補 `portal/index.html` `presentationTitles` 缺的 v2 EP2–EP8 中文標題。 |
 | 2026-10-23 | v1.2 | 指揮官 + Hana(Claude) | 新增 §8 旁白分段 cue（PRES-CUE）：`data-cues` 合約（say/step/laser/show/count/draw/compare/timeline/pause）、cue 播放鏈（動作→唸→停→下一個，頁尾 1.5 秒換頁）、手動前後步進、無語音估時推進、共用元件（雷射筆／輪播／數字滾動／SVG 畫出／前後對照／時間軸／暫估角標）、`window.__presCore` 匯出介面。**異動原因**：指揮官 2026-10-22 要求說故事式呈現（嫌舊簡報靜態、照稿唸完就換頁）；2026-10-23 拍板通用能力歸平台、工作區只寫內容。**自行取捨**：①進場即套用第一個 cue 的動作（否則手動模式第一次按右鍵看起來沒反應）；②匯出 pptx 的最終畫面不畫雷射筆（它是講解指示、不是內容）；③無語音時用字數估時；④JSON 壞掉退回舊流程不報錯中斷。舊頁面（無 data-cues）行為不變，已用客戶專案 62 頁舊 deck 抽 5 頁與上線版逐像素比對一致。 |
+| 2026-12-21 | v1.3 | 指揮官 + Hana(Claude) | 開場遮罩新增「⛶ 全螢幕播放」入口（與「開始播放」並排）；全螢幕被瀏覽器拒絕時自動退回一般播放。**異動原因**：指揮官回報遮罩擋住下方 ⛶、必須先播放才能全螢幕；片頭影片版播片頭時完全沒有可點的全螢幕鈕。**根因**：遮罩（全版、z-index 30）只有「開始播放」一顆鈕；片頭影片層（最上層）只有「跳過」。片頭影片版同步補上「⛶ 全螢幕」鈕並辨識新入口。iframe 早已 `allow="fullscreen"`，平台嵌入處不需改。 |

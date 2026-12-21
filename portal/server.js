@@ -12954,6 +12954,16 @@ function deliverChatTaskResult(schedule, run, ctx, status, summaryText, elapsedM
     .catch(e => console.error('[ChatBG] deliverChatTaskResult append failed:', e.message));
 }
 
+// SCH-LONG: hard runtime cap for one CLI run. Chat/Telegram keep the 60-min default; scheduled jobs
+// set ctx.maxRuntimeMs from their guardrails (never below 60 min — legacy schedules store 300000,
+// which was never enforced and must not suddenly start killing runs at 5 min).
+const CHAT_DEFAULT_ABS_TIMEOUT_MS = 3600000;
+const SCHED_MAX_RUNTIME_CAP_MS = 24 * 3600000;
+function chatAbsTimeoutMs(ctx) {
+  const v = ctx && Number(ctx.maxRuntimeMs);
+  return v > 0 ? v : CHAT_DEFAULT_ABS_TIMEOUT_MS;
+}
+
 // ── Scheduled job runner ──────────────────────────────────────────────────
 // Fires a schedule's task as a detached job (no real HTTP request/response).
 // Called by schedulerManager's tick loop via setFireJob.
@@ -13020,23 +13030,28 @@ function fireScheduledJob(schedule, run) {
     // H1: tag scheduled sessions so they can be separated from human conversations.
     origin:   'schedule',
     schedInfo: { scheduleId: schedule.id, scheduleName: schedule.name, runId: run.id, trigger: run.trigger || 'auto' },
+    maxRuntimeMs: Math.min(SCHED_MAX_RUNTIME_CAP_MS, Math.max(CHAT_DEFAULT_ABS_TIMEOUT_MS, Number(schedule.guardrails && schedule.guardrails.maxRuntimeMs) || 0)),
     onComplete: (ctx, meta) => {
-      // Part C: rate-limit interruption → mark limited-waiting and schedule resume
-      if (meta && meta.interrupted && meta.reason === 'limit') {
+      // Part C: rate-limit interruption → mark limited-waiting and schedule resume.
+      // SCH-LONG: hitting the runtime cap (reason 'timeout') takes the same resumable path — it
+      // continues ~1 min later from the saved progress instead of being recorded as a failure.
+      const isTimeoutCut = !!(meta && meta.interrupted && meta.reason === 'timeout' && !ctx.aborted);
+      if (isTimeoutCut && !meta.resetAt) meta.resetAt = new Date(Date.now() + 60000).toISOString();
+      if (meta && meta.interrupted && (meta.reason === 'limit' || isTimeoutCut)) {
         const partial = (ctx.result || '').slice(0, 8000);
         const resumeAt = meta.resetAt ? new Date(meta.resetAt).toLocaleString('zh-TW', { hour12: false }) : '稍後';
         const sinks = (schedule.delivery && schedule.delivery.length) ? schedule.delivery : ['web', 'telegram'];
         schedulerManager.updateRun(schedule.id, run.id, {
           status:      'limited-waiting',
           finishedAt:  new Date().toISOString(),
-          interrupted: { reason: 'limit', resetAt: meta.resetAt || null, partial },
+          interrupted: { reason: isTimeoutCut ? 'timeout' : 'limit', resetAt: meta.resetAt || null, partial },
           usage:       { runtimeMs: ctx.elapsedMs || 0 },
           // B4: persist delivery intent atomically with status → survives a restart before sending.
           // TGC10-03: carry the run's manual-trigger origin (null for auto) through to delivery.
-          delivery:    { sinks, status: 'limited-waiting', summary: '達到 API 限額，將於 ' + resumeAt + ' 自動續跑。', scheduleName: schedule.name, deliveredSinks: [], origin: run.origin || null },
+          delivery:    { sinks, status: 'limited-waiting', summary: (isTimeoutCut ? '達到執行時間上限，將於 ' : '達到 API 限額，將於 ') + resumeAt + ' 自動續跑。', scheduleName: schedule.name, deliveredSinks: [], origin: run.origin || null },
         });
         if (partial) schedulerManager.saveArtifact(schedule.id, run.id, 'transcript', partial);
-        const queued = schedulerManager.scheduleResume(schedule, run, meta.resetAt, partial);
+        const queued = schedulerManager.scheduleResume(schedule, run, meta.resetAt, partial, isTimeoutCut ? 'timeout' : 'limit');
         console.log(`[Scheduler] run ${run.id} limited-waiting — resume ${queued ? 'queued at ' + meta.resetAt : 'maxResumes reached'}`);
         schedulerManager.recordRunOutcome(schedule.id, 'limited-waiting');
         schedulerManager.flushRunDelivery(schedule.id, run.id);
@@ -13715,7 +13730,8 @@ function chatViaGemini(ctx, attempt) {
   // flag (e.g. --dangerously-skip-permissions) sits right after --print, that flag
   // becomes the "prompt" and the real question is dropped. So --print + prompt go LAST.
   const effortArgs = geminiEffort ? ['--effort', geminiEffort] : [];
-  const args = ['--dangerously-skip-permissions', '--model', agyModelLabel, ...effortArgs, '--print-timeout', '60m', '--log-file', agyLogFile, '--print', agyPrompt];
+  const absMs = chatAbsTimeoutMs(ctx);
+  const args = ['--dangerously-skip-permissions', '--model', agyModelLabel, ...effortArgs, '--print-timeout', `${Math.ceil(absMs / 60000)}m`, '--log-file', agyLogFile, '--print', agyPrompt];
   const displayCommand = `agy --print --model "${agyModelLabel}"${geminiEffort ? ` --effort ${geminiEffort}` : ''} "${ctx.fullPrompt.slice(0, 80)}..."`;
   const startT = Date.now();
   console.log(`[Chat] Gemini (agy) starting, model="${agyModelLabel}"${geminiEffort ? ` effort=${geminiEffort}` : ''} ...`);
@@ -13754,6 +13770,13 @@ function chatViaGemini(ctx, attempt) {
         recordCliUsage(ctx, 'gemini', agyModelLabel, null, null, 'unavailable', startT);
         cleanFiles();
         return respondChat(ctx, '⚠️ **尚未登入 Antigravity CLI**。請在終端機執行 `agy` 完成 Google 登入後再試。', geminiTrace(1));
+      }
+      // SCH-LONG: hit the absolute timeout with nothing printed — not a cold-start flake, so don't
+      // restart from scratch here; mark it resumable (files may already be changed on disk).
+      if (ctx.timedOut && !ctx.aborted && !ctx.memoryIntent) {
+        recordCliUsage(ctx, 'gemini', agyModelLabel, null, null, 'unavailable', startT);
+        cleanFiles();
+        return respondChat(ctx, `⏱ 已達執行時間上限（${Math.round(absMs / 60000)} 分鐘），已做的變更保留在檔案上。`, geminiTrace(1), { interrupted: true, reason: 'timeout' });
       }
       // Part A — authed (or unknown) but empty = agy's flaky cold-start. Auto-retry (not on user abort).
       if (attempt < MAX_AGY_ATTEMPTS && !ctx.aborted) {
@@ -13798,13 +13821,10 @@ function chatViaGemini(ctx, attempt) {
   ptyProcess.onData((d) => { allOutput += d; lastOutputTime = Date.now(); checkpointChatSession(ctx, () => ctx.liveOutput, 'gemini_cli_execution'); });
   ptyProcess.onExit(({ exitCode }) => { processExited = true; finish(exitCode !== 0 ? `Exit code: ${exitCode}` : null); });
   ptyProcess.on('error', (err) => finish(`PTY error: ${err.message}`));
-  // Idle cutoff is only a safety net for a hung agy — the REAL completion signal is onExit.
-  // High reasoning / background tasks can sit on a silent "(Waiting…)" spinner for a while, so
-  // 20s was too eager and cut answers off. Give 60s of quiet before we assume a hang; the 60m
-  // absolute timeout is the hard backstop.
-  const IDLE_TIMEOUT_MS = 300000;
-  idleCheckInterval = setInterval(() => { if (processExited) return; if (allOutput.length > 100 && Date.now() - lastOutputTime > IDLE_TIMEOUT_MS) finish(); }, 2000);
-  absoluteTimeout = setTimeout(() => { if (!processExited) finish('Absolute timeout of 60 minutes reached.'); }, 3600000);
+  // SCH-LONG: idle cutoff removed (was 5 min of silence → finish()). Long reasoning / polish runs
+  // routinely sit silent for >5 min and got cut mid-work, so onExit is now the ONLY completion
+  // signal; the absolute timeout (chatAbsTimeoutMs) is the hard backstop for a truly hung agy.
+  absoluteTimeout = setTimeout(() => { if (!processExited) { ctx.timedOut = true; finish(`Absolute timeout of ${Math.round(absMs / 60000)} minutes reached.`); } }, absMs);
 }
 
 // --- Claude via claude-code CLI (child_process) ---
@@ -13830,7 +13850,8 @@ function chatViaClaude(ctx) {
   const child = spawn(cmd, args, { cwd: ctx.wctx.root, shell: true, stdio: ['pipe', 'pipe', 'pipe'], env: Object.assign({}, process.env, { GEMINI_CLI_TRUST_WORKSPACE: 'true' }) });
   ctx.proc = child;   // handle for explicit abort
   let stdoutData = '', stderrData = '', processExited = false, timedOut = false;
-  const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Claude timeout (60m) — killing process'); try { child.kill('SIGINT'); } catch (e) {} } }, 3600000);
+  const absMs = chatAbsTimeoutMs(ctx);
+  const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log(`[Chat] Claude timeout (${Math.round(absMs / 60000)}m) — killing process`); try { child.kill('SIGINT'); } catch (e) {} } }, absMs);
   // Browser disconnect → detach (job survives); only explicit abort kills.
   ctx.res.on('close', () => { ctx.detached = true; });
   child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, () => usageTracker.extractClaudePartialText(stdoutData), 'claude_cli_execution'); });
@@ -13851,7 +13872,11 @@ function chatViaClaude(ctx) {
       recordLimitOutcome('claude', mappedModel, { status: 'limited', resetAt: rl.resetAt, error: 'limit' });
       if (!(replyText && replyText.length > 40)) replyText = formatLimitMessage('claude', rl);
       extraMeta = { interrupted: true, reason: 'limit', resetAt: rl.resetAt };  // Part C — ALWAYS resumable (files may be changed on disk)
-    } else if (timedOut && !replyText) replyText = '❌ **錯誤**: Claude CLI 逾時（超過 60 分鐘未回應）。請改用較快的模型或簡化問題。';
+    } else if (timedOut && !replyText && ctx.origin === 'schedule') {
+      // SCH-LONG: a scheduled run that hits its runtime cap is resumable, not a failure.
+      replyText = `⏱ 已達執行時間上限（${Math.round(absMs / 60000)} 分鐘），已做的變更保留在檔案上。`;
+      extraMeta = { interrupted: true, reason: 'timeout' };
+    } else if (timedOut && !replyText) replyText = `❌ **錯誤**: Claude CLI 逾時（超過 ${Math.round(absMs / 60000)} 分鐘未回應）。請改用較快的模型或簡化問題。`;
     else if (code !== 0 && !replyText) replyText = `❌ **錯誤**: Claude CLI 執行失敗 (Exit Code ${code}).\n${stderrData}`;
     else if (replyText && !replyText.startsWith('❌')) recordLimitOutcome('claude', mappedModel, { status: 'ok' });   // Part B — ok
     // Part C — interrupted-but-has-partial (abort / timeout): mark for resume.
@@ -13905,7 +13930,7 @@ function chatViaCodex(ctx) {
   const child = spawn('codex', args, { cwd: ctx.wctx.root, shell: true, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
   ctx.proc = child;   // handle for explicit abort
   let stdoutData = '', stderrData = '', processExited = false, timedOut = false;
-  const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Codex timeout (60m) — killing'); try { child.kill('SIGINT'); } catch (e) {} } }, 3600000);
+  const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Codex timeout — killing'); try { child.kill('SIGINT'); } catch (e) {} } }, chatAbsTimeoutMs(ctx));
   // Browser disconnect → detach (job survives); only explicit abort kills.
   ctx.res.on('close', () => { ctx.detached = true; });
   child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, stdoutData, 'codex_cli_execution'); });
@@ -13962,7 +13987,7 @@ function chatViaGrok(ctx) {
   ctx.proc = child;   // handle for explicit abort
   let stdoutData = '', stderrData = '', processExited = false, timedOut = false;
   const cleanup = () => { if (promptFile) { try { fs.unlinkSync(promptFile); } catch (e) {} } };
-  const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Grok timeout (60m) — killing'); try { child.kill('SIGINT'); } catch (e) {} } }, 3600000);
+  const absTimeout = setTimeout(() => { if (!processExited) { timedOut = true; console.log('[Chat] Grok timeout — killing'); try { child.kill('SIGINT'); } catch (e) {} } }, chatAbsTimeoutMs(ctx));
   // Browser disconnect → detach (job survives); only explicit abort kills.
   ctx.res.on('close', () => { ctx.detached = true; });
   child.stdout.on('data', (d) => { stdoutData += d.toString(); checkpointChatSession(ctx, stdoutData, 'grok_cli_execution'); });

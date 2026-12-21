@@ -225,6 +225,7 @@
 - `SPEC-doc-editing.md`：B（文件化預覽）+ C（預覽真產出）+ 交付（pdf/docx）。
 - `SPEC-block-deck.md`：`type: block-deck` 的文件。
 - 本 spec＝把上述收進「文件管理容器」+ 定 storage/git/registry/匯入。
+- `SPEC-doc-file-explorer.md`：文件管理「檔案總管模式」（未匯入的檔也能找、搜尋、跟 Hana 討論；工作區檔案清單＋即時監視）。
 
 ---
 

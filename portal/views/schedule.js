@@ -1361,6 +1361,42 @@ function schedUpdatePostRunDeployUI() {
   }
 }
 
+// SCHED-MODEL: 模型下拉改用 AI 對話同一份清單（GET /api/models，依 provider 分組），不再寫死 4 個。
+// 指定的值若不在清單（舊排程/對話建立時指定的其他模型），補一個「目前設定」選項照原樣保留，
+// 避免編輯後存檔被默默換成 Sonnet。清單抓一次快取；失敗時退回最小選單。
+let schedModelsCache = null;
+async function schedFillModelSelect(value) {
+  const sel = container.querySelector('#sched-f-model');
+  if (!sel) return;
+  if (!schedModelsCache) {
+    try { schedModelsCache = await (await fetch('/api/models')).json(); }
+    catch (e) { schedModelsCache = null; }
+  }
+  const providers = (schedModelsCache && schedModelsCache.providers) || [];
+  let html = '';
+  const values = new Set();
+  providers.forEach(p => {
+    const models = p.models || [];
+    if (!models.length) return;
+    html += '<optgroup label="' + escHtml(p.label || p.id) + '">';
+    models.forEach(m => {
+      const v = p.id + '::' + m.value;
+      values.add(v);
+      html += '<option value="' + escHtml(v) + '">' + escHtml(m.label || m.value) + '</option>';
+    });
+    html += '</optgroup>';
+  });
+  if (!values.has('claude::sonnet') && !providers.length) {
+    html = '<option value="claude::sonnet">Claude Sonnet</option>';
+    values.add('claude::sonnet');
+  }
+  if (value && !values.has(value)) {
+    html = '<option value="' + escHtml(value) + '">目前設定：' + escHtml(value) + '</option>' + html;
+  }
+  sel.innerHTML = html;
+  sel.value = value || (values.has('claude::sonnet') ? 'claude::sonnet' : (sel.options[0] && sel.options[0].value) || '');
+}
+
 async function schedOpenModal(id) {
   container.querySelector('#sched-modal-title').textContent = id ? '編輯排程' : '新增排程';
   container.querySelector('#sched-f-edit-id').value = id || '';
@@ -1369,10 +1405,10 @@ async function schedOpenModal(id) {
   container.querySelector('#sched-f-interval-min').value = '60';
   container.querySelector('#sched-f-once-at').value = '';
   container.querySelector('#sched-f-prompt').value = '';
-  container.querySelector('#sched-f-model').value = 'claude::sonnet';
+  await schedFillModelSelect('claude::sonnet');
   container.querySelector('#sched-f-trigger-type').value = 'cron';
   container.querySelector('#sched-f-failbreak').value = '3';
-  container.querySelector('#sched-f-maxruntime').value = '5';
+  container.querySelector('#sched-f-maxruntime').value = '60';
   // H7: 新建預設兩個都勾
   container.querySelector('#sched-f-delivery-web').checked = true;
   container.querySelector('#sched-f-delivery-telegram').checked = true;
@@ -1393,9 +1429,9 @@ async function schedOpenModal(id) {
       container.querySelector('#sched-f-nextafterdeploy').value = (s.postRun && s.postRun.nextAfterDeploy) || '';
       container.querySelector('#sched-f-name').value = s.name || '';
       container.querySelector('#sched-f-prompt').value = (s.task && s.task.prompt) || '';
-      container.querySelector('#sched-f-model').value = s.model || 'claude::sonnet';
+      await schedFillModelSelect(s.model || 'claude::sonnet');
       container.querySelector('#sched-f-failbreak').value = (s.guardrails && s.guardrails.failureBreakAfter) ?? 3;
-      container.querySelector('#sched-f-maxruntime').value = Math.round(((s.guardrails && s.guardrails.maxRuntimeMs) ?? 300000) / 60000);
+      container.querySelector('#sched-f-maxruntime').value = Math.round(((s.guardrails && s.guardrails.maxRuntimeMs) ?? 3600000) / 60000);
       const t = s.trigger || {};
       container.querySelector('#sched-f-trigger-type').value = t.type || 'cron';
       if (t.type === 'cron') container.querySelector('#sched-f-cron-expr').value = t.expr || '0 9 * * *';
@@ -1435,7 +1471,7 @@ async function schedSave() {
     model: container.querySelector('#sched-f-model').value,
     guardrails: {
       failureBreakAfter: parseInt(container.querySelector('#sched-f-failbreak').value) || 3,
-      maxRuntimeMs: parseFloat(container.querySelector('#sched-f-maxruntime').value) * 60000 || 300000,
+      maxRuntimeMs: parseFloat(container.querySelector('#sched-f-maxruntime').value) * 60000 || 3600000,
     },
     delivery,
     chainNext: container.querySelector('#sched-f-chainnext').value || null,  // SCHED-CHAIN
@@ -1792,10 +1828,7 @@ function render() {
     + '<div>'
     + '<label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">模型</label>'
     + '<select id="sched-f-model" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500">'
-    + '<option value="claude::sonnet">Claude Sonnet（推薦）</option>'
-    + '<option value="claude::opus">Claude Opus</option>'
-    + '<option value="claude::haiku">Claude Haiku</option>'
-    + '<option value="gemini::Gemini 3.5 Flash (Medium)">Gemini Flash</option>'
+    + '<option value="claude::sonnet">Claude Sonnet</option>'
     + '</select>'
     + '</div>'
     + '<details class="text-xs text-slate-500 dark:text-slate-400">'
@@ -1808,7 +1841,7 @@ function render() {
     + '</div>'
     + '<div class="flex items-center gap-2">'
     + '<label class="w-32 shrink-0">最長執行時間</label>'
-    + '<input id="sched-f-maxruntime" type="number" min="1" value="5" class="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white">'
+    + '<input id="sched-f-maxruntime" type="number" min="1" value="60" class="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white">'
     + '<span>分鐘</span>'
     + '</div>'
     + '</div>'

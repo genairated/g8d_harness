@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hana Avatar v2 無光環透明版預覽（已完成 24 / 24 張）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft JhengHei", "Segoe UI", sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 24px;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #334155;
+  }
+  h1 { font-size: 20px; font-weight: 700; color: #f8fafc; }
+  .sub { font-size: 13px; color: #94a3b8; margin-top: 4px; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid #475569;
+    background: #1e293b;
+    color: #e2e8f0;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .section-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #38bdf8;
+    margin: 24px 0 12px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .stage {
+    height: 240px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: background 0.2s;
+  }
+  body.bg-dark .stage { background: #0b1120; }
+  body.bg-grad .stage { background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 50%, #0f172a 100%); }
+  body.bg-check .stage {
+    background-image:
+      linear-gradient(45deg, #cbd5e1 25%, transparent 25%),
+      linear-gradient(-45deg, #cbd5e1 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #cbd5e1 75%),
+      linear-gradient(-45deg, transparent 75%, #cbd5e1 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+    background-color: #f8fafc;
+  }
+  body.bg-white .stage { background: #ffffff; }
+  .stage img.main { max-height: 216px; max-width: 216px; object-fit: contain; }
+  .mini {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.55);
+  }
+  .mini img { width: 54px; height: 54px; object-fit: contain; }
+  .meta {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #cbd5e1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #065f46;
+    color: #a7f3d0;
+  }
+  .pending-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .pending-item {
+    background: #1e293b;
+    border: 1px dashed #64748b;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+    color: #cbd5e1;
+  }
+</style>
+</head>
+<body class="bg-dark">
+<header>
+  <div>
+    <h1>Hana Avatar v2 無光環透明版（1024×1024 PNG）</h1>
+    <div class="sub">全套 12 組共 24 張（含左右鏡像）已全數補齊，並已完成黑底去背與邊緣檢查。</div>
+  </div>
+  <div class="controls">
+    <button class="active" onclick="setBg('bg-dark', this)">深黑底</button>
+    <button onclick="setBg('bg-grad', this)">簡報漸層底</button>
+    <button onclick="setBg('bg-check', this)">透明棋盤格</button>
+    <button onclick="setBg('bg-white', this)">純白底</button>
+  </div>
+</header>
+
+<div class="section-title">全套完成（12 組 × 左右鏡像 = 24 張）</div>
+<div class="grid" id="grid"></div>
+
+<script>
+const poses = [
+  "hana_headset_cheer",
+  "hana_wave_hi",
+  "hana_glasses_think",
+  "hana_headset_idea",
+  "hana_headset_idle",
+  "hana_headset_smile",
+  "hana_headset_talk",
+  "hana_headset_think",
+  "hana_hips_confident",
+  "hana_laptop_talk",
+  "hana_sit_smile",
+  "hana_tablet_read"
+];
+const grid = document.getElementById("grid");
+for (const p of poses) {
+  for (const dir of ["left", "right"]) {
+    const file = `${p}_${dir}.png`;
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <div class="stage">
+        <img class="main" src="${file}" alt="${file}">
+        <div class="mini" title="小頭像縮放預覽"><img src="${file}" alt="mini"></div>
+      </div>
+      <div class="meta">
+        <span>${file}</span>
+        <span class="badge">1024×1024</span>
+      </div>`;
+    grid.appendChild(card);
+  }
+}
+function setBg(cls, btn) {
+  document.body.className = cls;
+  document.querySelectorAll(".controls button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+}
+</script>
+</body>
+</html>

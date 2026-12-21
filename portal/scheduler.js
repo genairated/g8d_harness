@@ -223,7 +223,7 @@ class SchedulerManager {
       model:     data.model     || 'claude::sonnet',
       workspace: data.workspace || null,
       guardrails: Object.assign(
-        { maxCalls: 100, maxRuntimeMs: 300000, maxResumes: 3, failureBreakAfter: 3 },
+        { maxCalls: 100, maxRuntimeMs: 3600000, maxResumes: 3, failureBreakAfter: 3 },
         data.guardrails || {}
       ),
       delivery:           _normalizeDelivery(data.delivery),
@@ -921,7 +921,7 @@ class SchedulerManager {
 
   // Schedule a resume run at resetAt (called by server.js onComplete when rate-limited).
   // Stores a pendingResume on the schedule; _tick picks it up when the time arrives.
-  scheduleResume(schedule, previousRun, resetAt, partial) {
+  scheduleResume(schedule, previousRun, resetAt, partial, reason) {
     const maxResumes  = (schedule.guardrails && schedule.guardrails.maxResumes != null)
       ? schedule.guardrails.maxResumes : 3;
     const resumeCount = (previousRun.resumeCount || 0) + 1;
@@ -939,6 +939,7 @@ class SchedulerManager {
       previousRunId: previousRun.id,
       resumeCount,
       partial:       (partial || '').slice(0, 8000),
+      reason:        reason === 'timeout' ? 'timeout' : 'limit',   // SCH-LONG: wording of the resume prompt
     };
     this.saveSchedules(list);
     console.log(`[Scheduler] ${schedule.id} (${schedule.name}) resume #${resumeCount} scheduled for ${atISO}`);
@@ -955,9 +956,10 @@ class SchedulerManager {
       ? '/' + (schedule.task.skill || '') + (schedule.task.args ? ' ' + schedule.task.args : '')
       : (schedule.task.prompt || '');
     const partial = pendingResume.partial || '';
+    const cause = pendingResume.reason === 'timeout' ? '達到執行時間上限' : '配額限制';
     const resumePrompt = partial
-      ? '[系統：上次執行因配額限制中斷，已保存的進度如下]\n\n--- 上次進度 ---\n' + partial + '\n--- 進度結束 ---\n\n[請在上述進度的基礎上繼續完成原始任務]\n\n' + originalPrompt
-      : '[系統：上次執行因配額限制中斷，現在繼續完成原始任務]\n\n' + originalPrompt;
+      ? '[系統：上次執行因' + cause + '中斷，已保存的進度如下]\n\n--- 上次進度 ---\n' + partial + '\n--- 進度結束 ---\n\n[請在上述進度的基礎上繼續完成原始任務]\n\n' + originalPrompt
+      : '[系統：上次執行因' + cause + '中斷（檔案上的變更都還在，請先檢查現況再接續），現在繼續完成原始任務]\n\n' + originalPrompt;
     const { run } = this.createRun(schedule.id, {
       model:         schedule.model,
       resolvedPrompt: resumePrompt,

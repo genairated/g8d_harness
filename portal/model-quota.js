@@ -350,23 +350,91 @@ function fetchCodexQuota() {
 // ---------------------------------------------------------------------------
 // Gemini (Antigravity)
 // ---------------------------------------------------------------------------
-// 實地確認結果（2026-08-30）：`~/.gemini/` 下只有 OAuth 憑證與設定，沒有任何用量／配額欄位；
-// 官方 agy CLI 也沒有等價的 usage 指令。撞牆訊號只能靠既有 `/api/limits`（RESOURCE_EXHAUSTED
-// 反應式偵測）取得，不是本規格「主動查詢」能提供的。依 spec §4 D2，固定回 unsupported。
-function fetchGeminiQuota() {
-  const home = homeDir();
-  const agyBin = path.join(home, 'AppData', 'Local', 'agy', 'bin', 'agy.exe');
-  const geminiDir = path.join(home, '.gemini');
-  if (!fs.existsSync(agyBin) && !fs.existsSync(geminiDir)) {
-    return { health: 'missing', message: 'Antigravity (Gemini) CLI 未安裝。', usage: null, windows: [], source: null };
+// 實地確認結果（2026-12-19，取代 2026-08-30 的「官方不提供 → 固定 unsupported」結論）：
+// agy 1.6.0 起有官方 `agy usage --json` 子指令。它只讀帳號額度 metadata、不經過模型
+// （回傳 usage.total_tokens = 0），符合 D4；單次約 5 秒，在 safeFetch 的 15 秒上限內。
+// 輸出 command.data.groups[]：每組（Gemini 模型群／Claude 與 GPT 模型群）各有 weekly 與 5h 兩個
+// bucket，給 remaining_fraction（剩餘比例）與 reset_time。注意：額度完全未動用（=1）時官方不給
+// reset_time——那不是壞掉，是「還沒開始倒數」。
+const AGY_TIMEOUT_MS = 12000;
+
+function agyBinPath() {
+  return path.join(homeDir(), 'AppData', 'Local', 'agy', 'bin', 'agy.exe');
+}
+
+function geminiGroupLabel(name) {
+  if (/gemini/i.test(name || '')) return 'Gemini';
+  if (/claude|gpt/i.test(name || '')) return 'Claude·GPT（經 Antigravity）';
+  return name || '未命名模型群';
+}
+
+function geminiWindowLabel(window, fallback) {
+  if (window === 'weekly') return '每週';
+  if (window === '5h') return '5 小時';
+  return fallback || window || '';
+}
+
+// Pure parser (exported for self-test): agy usage --json stdout text → adapter result.
+function parseAgyUsageJson(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    return { health: 'broken', message: `Antigravity 用量輸出不是合法 JSON，可能是 CLI 更新，需要修正轉接器：${err.message}`, usage: null, windows: [], source: 'agy usage --json' };
+  }
+  const groups = raw && raw.command && raw.command.data && raw.command.data.groups;
+  if (!Array.isArray(groups) || !groups.length) {
+    const why = raw && raw.status && raw.status !== 'SUCCESS' ? `（CLI 回報狀態 ${raw.status}）` : '';
+    return { health: 'broken', message: `Antigravity 用量輸出找不到額度分組${why}，可能是 CLI 更新或尚未登入，需要檢查。`, usage: null, windows: [], source: 'agy usage --json' };
+  }
+  const windows = [];
+  let geminiWeeklyUsed = null;
+  for (const g of groups) {
+    const groupLabel = geminiGroupLabel(g && g.name);
+    for (const b of (g && Array.isArray(g.buckets) ? g.buckets : [])) {
+      if (!b || typeof b.remaining_fraction !== 'number') continue;
+      const remaining = Math.max(0, Math.min(1, b.remaining_fraction));
+      const untouched = remaining >= 1 && !b.reset_time;
+      windows.push({
+        name: `${groupLabel} ${geminiWindowLabel(b.window, b.name)}${untouched ? '（尚未動用）' : ''}`,
+        usedRatio: 1 - remaining,
+        resetAt: b.reset_time ? new Date(b.reset_time).toISOString() : null,
+      });
+      if (groupLabel === 'Gemini' && b.window === 'weekly') geminiWeeklyUsed = Math.round((1 - remaining) * 100);
+    }
+  }
+  if (!windows.length) {
+    return { health: 'broken', message: 'Antigravity 用量輸出找不到剩餘比例欄位（remaining_fraction），可能是 CLI 更新，需要修正轉接器。', usage: null, windows: [], source: 'agy usage --json' };
   }
   return {
-    health: 'unsupported',
-    message: 'Antigravity (Gemini) 官方不提供帳號層級剩餘配額查詢，只能在撞牆當下得知（見既有 /api/limits）。',
-    usage: null,
-    windows: [],
-    source: '官方無此 API',
+    health: 'ok',
+    message: null,
+    usage: geminiWeeklyUsed === null ? null : { unit: 'percent', used: geminiWeeklyUsed },
+    windows,
+    source: 'agy usage --json',
   };
+}
+
+function fetchGeminiQuota() {
+  const agyBin = agyBinPath();
+  const geminiDir = path.join(homeDir(), '.gemini');
+  if (!fs.existsSync(agyBin)) {
+    if (!fs.existsSync(geminiDir)) {
+      return { health: 'missing', message: 'Antigravity (Gemini) CLI 未安裝。', usage: null, windows: [], source: null };
+    }
+    return { health: 'missing', message: `找不到 agy 執行檔（${agyBin}），無法查詢 Antigravity 額度。`, usage: null, windows: [], source: null };
+  }
+  // 非同步執行，不卡住 server 主線。
+  return new Promise((resolve) => {
+    require('child_process').execFile(agyBin, ['usage', '--json'], { timeout: AGY_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      if (err && !stdout) {
+        const why = err.killed ? `逾時（${AGY_TIMEOUT_MS / 1000} 秒內未回應）` : err.message;
+        resolve({ health: 'broken', message: `Antigravity 額度查詢失敗：${why}。舊版 agy（1.6.0 以前）沒有 usage 指令，可先執行 agy update。`, usage: null, windows: [], source: 'agy usage --json' });
+        return;
+      }
+      resolve(parseAgyUsageJson(String(stdout || '').trim()));
+    });
+  });
 }
 
 async function fetchAllQuota() {
@@ -435,6 +503,7 @@ module.exports = {
   fetchClaudeQuota,
   fetchCodexQuota,
   fetchGeminiQuota,
+  parseAgyUsageJson, // exported for self-test
   // exported for MQ-07 self-test only (feeding hand-crafted malformed rollout files)
   parseCodexRateLimitsFromFile,
   findLatestCodexRolloutFile,

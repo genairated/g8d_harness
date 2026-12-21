@@ -61,7 +61,7 @@ Hana 同時驅動三家 CLI（Claude Code、Codex、Antigravity/Gemini），但�
 | health | 顏色 | 意思 | 指揮官要不要動作 |
 |---|---|---|---|
 | `ok` | 綠 | 讀到了 | 不用 |
-| `unsupported` | 灰 | 這家官方就是不提供剩餘配額（例：Gemini） | **不用，永遠灰的** |
+| `unsupported` | 灰 | 這家官方就是不提供剩餘配額，或本機快照已過期（例：Codex 久未呼叫） | **不用，永遠灰的** |
 | `missing` | 灰 | 這台機器沒裝這個 CLI | 想用再去裝 |
 | `broken` | **紅** | 原本讀得到、現在解析不出來（多半是 CLI 改版） | **要，找 Hana 修** |
 | `stale`（v0.2 新增，見 §9 D11） | **黃** | 本次查詢因網路／逾時暫時連不上，但 30 分鐘內有上次成功的結果，先顯示舊數字 | 不用，等它自己恢復；數字是真的只是舊的 |
@@ -100,7 +100,7 @@ Hana 同時驅動三家 CLI（Claude Code、Codex、Antigravity/Gemini），但�
 |---|---|---|
 | **Claude Code** | 官方帳號用量端點 `GET https://api.anthropic.com/api/oauth/usage`，帶 `~/.claude/.credentials.json` 既有的 OAuth token；回傳 `five_hour` / `seven_day` 的 `utilization`(%) 與 `resets_at`。**這是 metadata 端點、不經過模型、不花額度**，故仍符合 D4。（註：`~/.claude/` 下的本機狀態檔確實查無配額欄位——2026-08-30 第一版誤據此判 `unsupported`，已修正） | `ok` |
 | **Codex** | `~/.codex/sessions/**/rollout-*.jsonl` 最新一筆 `rate_limits` 快照。**快照有時效**：若所有窗口的 `resets_at` 都已過去，代表窗口早已重置、該百分比失效 → 回 `unsupported` 並註明上次呼叫時間，**不得續顯示過期數字**（D3） | `ok`／快照過期時 `unsupported` |
-| **Gemini (Antigravity)** | 官方**不提供**帳號層級剩餘配額；`~/.gemini/` 只有本機紀錄可事後加總用量 | `unsupported`（有 usage、無 windows） |
+| **Gemini (Antigravity)** | **v0.3 起**：官方 `agy usage --json`（agy 1.6.0+）。只讀額度 metadata、不經模型（回傳 token 數為 0），故符合 D4；單次約 5 秒。輸出 `command.data.groups[]` 分「Gemini 模型群」與「Claude 與 GPT 模型群」，各有 `weekly`／`5h` 兩個 bucket，給 `remaining_fraction`（剩餘比例）與 `reset_time`。轉成 4 個 windows（usedRatio＝1−剩餘）。**額度完全未動用時官方不給 `reset_time`**——顯示「（尚未動用）」、重置時間未知，不算壞。執行檔不存在→`missing`；指令失敗或欄位缺→`broken`。（2026-08-30 第一版時官方尚無此指令，曾固定回 `unsupported`） | `ok` |
 
 > **實作紀律**：每個轉接器都必須有一段「格式健檢」——抓到資料後檢查關鍵欄位是否存在且型別正確，任何一項不符就回 `broken` 並在 `message` 寫清楚是哪個欄位不見了。**不得靜默 fallback 到預設值。**
 
@@ -140,7 +140,7 @@ Hana 同時驅動三家 CLI（Claude Code、Codex、Antigravity/Gemini），但�
 
 ## 8. 開放決策（本版已由指揮官拍板，留存備查）
 
-- ✅ Gemini 那格顯示灰底「不支援」，不隱藏。
+- ✅ Gemini 那格顯示灰底「不支援」，不隱藏。（v0.3 起已由官方 `agy usage` 取代，Gemini 改為正常顯示額度條）
 - ✅ 紅燈要推 Telegram，但只在「由好轉壞」時推一次。
 
 ---
@@ -203,3 +203,13 @@ Codex 快照過期仍回 `unsupported`（那是「數字已失效」，與本節
   的慢速/逾時網路測試**（無法可控地讓真實網路剛好卡在 5~15 秒），也**未經過瀏覽器端的人工操作驗證**
   （黃燈實際畫面、設定頁新卡片樣式皆未肉眼看過）。本次刻意未執行 `Deploy_Harness.ps1`（指揮官指示手動
   上線），因此以上前端改動在正式環境尚未生效，指揮官驗證需在 Deploy 之後進行。
+
+---
+
+## 10. v0.3 修訂（MQ-GEM）— Gemini 額度改為可主動查詢（2026-12-19）
+
+- **起因**：指揮官要求 Gemini 也要像 Claude 一樣顯示額度；實地確認 agy 1.6.0 已提供官方 `agy usage --json`。
+- **範圍**：只改 `portal/model-quota.js` 的 Gemini 轉接器（`fetchGeminiQuota` 改為非同步執行 agy、新增純解析函式 `parseAgyUsageJson` 供自測）。前端（選單用量面板、側欄輪播額度卡）沿用統一契約，**不需改動**即自動顯示。
+- **顯示**：同一張 Antigravity 卡內 4 條——Gemini 每週／5 小時、Claude·GPT（經 Antigravity）每週／5 小時。後兩條是 Antigravity 帳號內代用 Claude/GPT 的額度，**與 Claude Code 訂閱額度是兩回事**。
+- **通知**：Gemini 從 `unsupported` 變 `ok` 不通知；之後若 agy 改版讀不到（`ok→broken`）會照 §6 推一次 Telegram。
+- **風險**：agy 輸出非公開承諾格式，改版可能變紅燈；修正預期半小時內。每次查詢會啟動一次 agy 程序（約 5 秒），受既有 server 端快照快取（預設 300 秒）保護，不會隨輪播頻繁執行。

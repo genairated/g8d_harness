@@ -107,6 +107,9 @@ input:checked+.slider:before{transform:translateX(22px)}
 .overlay{position:absolute;inset:0;z-index:30;background:rgba(2,6,23,.9);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:22px}
 .overlay.hidden{display:none}
 .overlay button{font-size:28px;border:1px solid rgba(34,211,238,.45);background:rgba(8,47,73,.8);color:white;border-radius:8px;padding:18px 34px;cursor:pointer}
+.overlay-actions{display:flex;gap:24px;align-items:center;justify-content:center;flex-wrap:wrap}
+.overlay button.primary{background:var(--cyan);border-color:var(--cyan);color:#020617;font-weight:700}
+.overlay button:hover,.overlay button:focus-visible{outline:3px solid rgba(34,211,238,.6);outline-offset:3px}
 .presentation-mode .tech-panel,.presentation-mode .drawer,.presentation-mode footer,.presentation-mode header{opacity:0;pointer-events:none}
 /* PRES-ANIM-01: animation hooks — data-anim / data-anim-step */
 [data-anim]{opacity:0;transform:translateY(16px);transition:opacity .4s ease,transform .4s ease}

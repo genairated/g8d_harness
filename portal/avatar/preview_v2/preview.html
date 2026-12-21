@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>Hana 頭像去背試做預覽 (v2)</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --card: #131c31;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --border: rgba(148, 163, 184, 0.2);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 32px;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 28px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 16px;
+  }
+  h1 { font-size: 22px; font-weight: 700; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .controls { display: flex; gap: 8px; }
+  button {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  button.active {
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.16);
+    color: #fff;
+  }
+  .section-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--accent);
+    margin: 24px 0 12px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 20px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .stage {
+    height: 400px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: #0b1120;
+    transition: background 0.2s;
+  }
+  .stage.bg-dark { background: #0b1120; }
+  .stage.bg-slide { background: radial-gradient(circle at 50% 40%, #152238 0%, #090e1a 100%); }
+  .stage.bg-white { background: #ffffff; }
+  .stage.bg-checker {
+    background-color: #cbd5e1;
+    background-image:
+      linear-gradient(45deg, #94a3b8 25%, transparent 25%),
+      linear-gradient(-45deg, #94a3b8 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #94a3b8 75%),
+      linear-gradient(-45deg, transparent 75%, #94a3b8 75%);
+    background-size: 24px 24px;
+    background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+  }
+  .stage img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .meta {
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .meta-info { font-size: 13px; }
+  .meta-info strong { display: block; font-size: 14px; margin-bottom: 2px; }
+  .meta-info span { color: var(--muted); }
+  .avatar-mini {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 2px solid rgba(56, 189, 248, 0.5);
+    background: #0b1120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .avatar-mini img { width: 92%; height: 92%; object-fit: contain; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Hana 頭像去背試做預覽（1024×1024 透明 PNG）</h1>
+      <div class="subtitle">已改樂隊指揮棒、補全雙腳四肢、清除頂部殘留鞋；右側圓框為平台小頭像縮放效果</div>
+    </div>
+    <div class="controls">
+      <button class="active" onclick="setBg('bg-dark', this)">深黑簡報底</button>
+      <button onclick="setBg('bg-slide', this)">漸層簡報底</button>
+      <button onclick="setBg('bg-checker', this)">透明棋盤格</button>
+      <button onclick="setBg('bg-white', this)">純白底</button>
+    </div>
+  </header>
+
+  <div class="section-title">方案 A：保留科技光環（透明發光去背）</div>
+  <div class="grid">
+    <div class="card">
+      <div class="stage bg-dark"><img src="with_halo/hana_headset_cheer_left.png" alt="保留光環 指揮棒"></div>
+      <div class="meta">
+        <div class="meta-info">
+          <strong>with_halo/hana_headset_cheer_left.png</strong>
+          <span>樂隊指揮棒 ＋ 站姿完整雙腳 ＋ 透明光環（1024×1024）</span>
+        </div>
+        <div class="avatar-mini" title="平台小頭像預覽"><img src="with_halo/hana_headset_cheer_left.png" alt=""></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="stage bg-dark"><img src="with_halo/hana_wave_hi_left.png" alt="保留光環 揮手"></div>
+      <div class="meta">
+        <div class="meta-info">
+          <strong>with_halo/hana_wave_hi_left.png</strong>
+          <span>揮手打招呼 ＋ 坐姿完整雙鞋 ＋ 透明光環（1024×1024）</span>
+        </div>
+        <div class="avatar-mini" title="平台小頭像預覽"><img src="with_halo/hana_wave_hi_left.png" alt=""></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">方案 B：只留人物本體（無光環純淨去背）</div>
+  <div class="grid">
+    <div class="card">
+      <div class="stage bg-dark"><img src="character_only/hana_headset_cheer_left.png" alt="只留人物 指揮棒"></div>
+      <div class="meta">
+        <div class="meta-info">
+          <strong>character_only/hana_headset_cheer_left.png</strong>
+          <span>樂隊指揮棒 ＋ 站姿完整雙腳 ＋ 純人物（1024×1024）</span>
+        </div>
+        <div class="avatar-mini" title="平台小頭像預覽"><img src="character_only/hana_headset_cheer_left.png" alt=""></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="stage bg-dark"><img src="character_only/hana_wave_hi_left.png" alt="只留人物 揮手"></div>
+      <div class="meta">
+        <div class="meta-info">
+          <strong>character_only/hana_wave_hi_left.png</strong>
+          <span>揮手打招呼 ＋ 坐姿完整雙鞋 ＋ 純人物（1024×1024）</span>
+        </div>
+        <div class="avatar-mini" title="平台小頭像預覽"><img src="character_only/hana_wave_hi_left.png" alt=""></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  function setBg(cls, btn) {
+    document.querySelectorAll('.stage').forEach(el => {
+      el.className = 'stage ' + cls;
+    });
+    document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+</script>
+</body>
+</html>
